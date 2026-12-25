@@ -5,6 +5,8 @@
 struct MediaState {
     bool connected;
     bool playing;
+    float duration, elapsed, rate;  // secondes ; elapsed est vrai à l'instant stamp (ms)
+    uint32_t stamp;
     float volume;  // 0..1, négatif si l'iPhone ne l'a pas encore donné
     char title[128];
     char artist[128];
@@ -27,9 +29,9 @@ struct SystemInfo {
 };
 
 SystemInfo system_info();
-int brightness_get();              // 5..100 %
-void brightness_show(int percent);  // applique sans enregistrer
-void brightness_save(int percent);
+void brightness_show(int percent);
+int pref_get(const char *key, int fallback);  // réglages gardés à l'extinction
+void pref_set(const char *key, int value);
 float mic_db();                     // NAN tant qu'aucun micro n'est branché
 
 void ui_begin();

@@ -13,7 +13,7 @@ static const NimBLEUUID AMS_ENTITY_UPDATE("2F7CABCE-808D-411F-9A0C-BB92BA96C102"
 static const uint32_t PAIR_WINDOW_MS = 120000;
 static volatile bool pairing_open = true;
 
-static const MediaState EMPTY = {false, false, -1, "", ""};
+static const MediaState EMPTY = {false, false, 0, 0, 0, 0, -1, "", ""};
 static MediaState state = EMPTY;
 static float target_volume = -1;
 static std::mutex state_mutex;
@@ -25,7 +25,7 @@ static volatile bool forget_requested = false;
 
 static void on_entity_update(NimBLERemoteCharacteristic *, uint8_t *data, size_t len, bool) {
     std::lock_guard<std::mutex> lock(state_mutex);
-    ams_apply(state, data, len);
+    ams_apply(state, data, len, millis());
 }
 
 struct ServerCallbacks : NimBLEServerCallbacks {
@@ -56,7 +56,7 @@ static NimBLERemoteCharacteristic *subscribe(uint16_t conn) {
     if (!remote || !update || !update->subscribe(true, on_entity_update)) return nullptr;
 
     const uint8_t player[] = {AMS_PLAYER, PLAYER_PLAYBACK, PLAYER_VOLUME};
-    const uint8_t track[] = {AMS_TRACK, TRACK_ARTIST, TRACK_TITLE};
+    const uint8_t track[] = {AMS_TRACK, TRACK_ARTIST, TRACK_TITLE, TRACK_DURATION};
     if (!update->writeValue(player, sizeof(player), true) || !update->writeValue(track, sizeof(track), true)) return nullptr;
 
     std::lock_guard<std::mutex> lock(state_mutex);

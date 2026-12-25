@@ -6,13 +6,17 @@ Tableau de bord de voiture pour l'écran tactile JC3248W535 (ESP32-S3, 480×320)
 
 ![Page musique](docs/img/1_musique.png)
 
-Cinq pages en boucle, par glissement vertical :
+Six pages en boucle, par glissement vertical :
 
 1. **Musique** : titre, artiste, pause, piste, volume. Télécommande l'iPhone en Bluetooth LE (Apple Media Service), le son ne passe pas par l'écran.
 2. **Spectre** : animation simulée tant qu'il n'y a pas de micro.
 3. **Décibels** : prête, renvoie « Micro non branché » tant que `mic_db()` (`src/main.cpp`) n'est pas écrite.
-4. **Compagnon** : deux yeux qui clignent, regardent autour d'eux et sourient au toucher.
-5. **Paramètres** : luminosité, oubli de l'iPhone, infos système.
+4. **Compagnon** : deux yeux, trois styles. Content quand on le touche, boude si on insiste, danse avec la musique, s'endort au calme, sursaute au bruit (avec un micro).
+
+   ![Compagnon](docs/img/compagnon.gif)
+
+5. **Réglages** : couleur (les 6 accents du M5Dial Music), style des yeux, luminosité, veille.
+6. **Système** : état de l'iPhone, batterie, mémoire, version, oubli de l'iPhone.
 
 ## Développer
 
@@ -23,4 +27,4 @@ Cinq pages en boucle, par glissement vertical :
 
 Chaque push sur `main` lance les tests, compile et publie le web flasher.
 
-Les polices de `src/fonts/` viennent de Montserrat (licence OFL), converties avec `lv_font_conv --no-compress --bpp 4 --format lvgl`.
+Les polices de `src/fonts/` viennent de Manrope (licence OFL) et de Font Awesome 5 pour les icônes, converties avec `lv_font_conv --no-compress --bpp 4 --format lvgl`.
