@@ -49,8 +49,6 @@ bool board_touch(int *x, int *y) {
     return true;
 }
 
-float board_battery() { return 0; }
-
 // Selon la dalle montée sur le CYD, les couleurs peuvent sortir en négatif : le bouton BOOT les rétablit.
 void board_loop() {
     static bool was_down = false;

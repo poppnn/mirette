@@ -13,7 +13,7 @@ int pref_get(const char *key, int fallback) { return prefs.getInt(key, fallback)
 void pref_set(const char *key, int value) { prefs.putInt(key, value); }
 
 SystemInfo system_info() {
-    return {ESP.getFreeHeap(), ESP.getFreePsram(), temperatureRead(), board_battery(), millis() / 1000};
+    return {ESP.getFreeHeap(), ESP.getFreePsram(), temperatureRead(), millis() / 1000};
 }
 
 float mic_db() { return NAN; }

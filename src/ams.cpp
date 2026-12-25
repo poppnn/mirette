@@ -67,15 +67,15 @@ static NimBLERemoteCharacteristic *subscribe(uint16_t conn) {
 
 // Envoie un cran de volume et attend que l'iPhone confirme le changement.
 static void step_volume(NimBLERemoteCharacteristic *remote) {
-    static int last_direction = 0;
+    static VolumeStepper stepper;
     float current, target;
     {
         std::lock_guard<std::mutex> lock(state_mutex);
         current = state.volume;
         target = target_volume;
     }
-    int direction = target < 0 || current < 0 ? 0 : volume_step(current, target);
-    bool done = direction == 0 || direction == -last_direction;
+    int direction = stepper.next(current, target);
+    bool done = direction == 0;
     if (!done) {
         uint8_t cmd = direction > 0 ? CMD_VOLUME_UP : CMD_VOLUME_DOWN;
         done = !remote->writeValue(&cmd, 1, true);
@@ -87,7 +87,6 @@ static void step_volume(NimBLERemoteCharacteristic *remote) {
         }
         done = done || !changed;
     }
-    last_direction = done ? 0 : direction;
     if (done) {
         std::lock_guard<std::mutex> lock(state_mutex);
         if (target_volume == target) target_volume = -1;  // sinon l'utilisateur a rebougé le curseur
@@ -97,6 +96,7 @@ static void step_volume(NimBLERemoteCharacteristic *remote) {
 static void media_task(void *) {
     uint16_t active = BLE_HS_CONN_HANDLE_NONE;
     NimBLERemoteCharacteristic *remote = nullptr;
+    int failures = 0;
     for (;;) {
         uint8_t cmd;
         bool has_cmd = xQueueReceive(commands, &cmd, pdMS_TO_TICKS(50));
@@ -111,11 +111,16 @@ static void media_task(void *) {
         if (conn != active) {
             active = conn;
             remote = nullptr;
+            failures = 0;
         }
         if (active == BLE_HS_CONN_HANDLE_NONE) continue;
         if (!remote) {
             remote = subscribe(active);
-            if (!remote) delay(1000);
+            if (!remote) {
+                // Pas un iPhone : on libère la place, sinon le vrai ne peut plus se connecter.
+                if (++failures == 5) server->disconnect(active);
+                delay(1000);
+            }
             continue;
         }
         if (has_cmd) remote->writeValue(&cmd, 1, true);

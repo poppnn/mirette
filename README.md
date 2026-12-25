@@ -18,8 +18,8 @@ Six pages en boucle, par glissement vertical :
 
    ![Compagnon](docs/img/compagnon.gif)
 
-5. **Réglages** : couleur (les 6 accents du M5Dial Music), style des yeux, luminosité, veille.
-6. **Système** : état de l'iPhone, batterie, mémoire, version, oubli de l'iPhone.
+5. **Réglages** : couleur (les 6 accents du M5Dial Music), style des yeux, luminosité.
+6. **Système** : état de l'iPhone, température, mémoire, version, oubli de l'iPhone.
 
 ## Développer
 

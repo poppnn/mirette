@@ -4,7 +4,7 @@
 #include "board.h"
 
 const int BOARD_WIDTH = 480, BOARD_HEIGHT = 320, BOARD_BACKLIGHT = 1;
-static const int PIN_TOUCH_SDA = 4, PIN_TOUCH_SCL = 8, PIN_BATTERY = 5;
+static const int PIN_TOUCH_SDA = 4, PIN_TOUCH_SCL = 8;
 static const uint8_t TOUCH_ADDR = 0x3B;
 
 // Ce panneau en QSPI ne sait recevoir que des images entières, d'où le canvas en PSRAM.
@@ -41,8 +41,5 @@ bool board_touch(int *x, int *y) {
     *y = constrain(BOARD_HEIGHT - raw_x, 0, BOARD_HEIGHT - 1);
     return true;
 }
-
-// Pont diviseur 33k / 100k de la carte
-float board_battery() { return analogReadMilliVolts(PIN_BATTERY) * 1.33f / 1000; }
 
 void board_loop() {}

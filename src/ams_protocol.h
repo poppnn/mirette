@@ -43,3 +43,15 @@ inline int volume_step(float current, float target) {
     const float half_step = 0.032f;
     return target - current > half_step ? 1 : current - target > half_step ? -1 : 0;
 }
+
+// Suite de crans vers une cible. S'arrête si elle est dépassée, mais repart si l'utilisateur en choisit une autre.
+struct VolumeStepper {
+    int last = 0;
+    float target = -1;
+    int next(float current, float wanted) {
+        if (wanted != target) last = 0;
+        target = wanted;
+        int direction = wanted < 0 || current < 0 ? 0 : volume_step(current, wanted);
+        return last = direction == -last ? 0 : direction;
+    }
+};

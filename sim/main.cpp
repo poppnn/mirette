@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 #include "../src/ams_protocol.h"
+#include "../src/eyes.h"
 
 static const MediaState EMPTY = {false, false, 0, 0, 0, 0, -1, "", ""};
 static MediaState media = EMPTY;
@@ -19,7 +20,7 @@ MediaState media_get() { return media; }
 void media_command(MediaCommand c) { last_command = c; }
 void media_set_volume(float v) { media.volume = v; }
 void media_forget() { forgotten++; }
-SystemInfo system_info() { return {182 * 1024, 7600 * 1024, 47, 4.1f, 5025}; }
+SystemInfo system_info() { return {182 * 1024, 7600 * 1024, 47, 5025}; }
 static int shown = 0;
 void brightness_show(int p) { shown = p; }
 int pref_get(const char *k, int d) { return prefs.count(k) ? prefs[k] : d; }
@@ -110,6 +111,15 @@ static void test_protocol() {
             }
             assert(fabsf(v - target) <= 0.0321f);
         }
+
+    // Changer d'avis pendant que le volume monte : la nouvelle cible est suivie.
+    VolumeStepper stepper;
+    float v = 0.25f;
+    for (int i = 0; i < 4; i++) v += stepper.next(v, 1) / 16.0f;
+    assert(v == 0.5f);
+    for (int i = 0; i < 20; i++) v += stepper.next(v, 0.1f) / 16.0f;
+    assert(fabsf(v - 0.1f) <= 0.0321f);
+    assert(stepper.next(0.5f, 0.8f) == 1 && stepper.next(0.9f, 0.8f) == 0);  // cible dépassée : on s'arrête
 }
 
 // « program film <accent> <yeux> » : images du compagnon, à assembler en vidéo.
@@ -223,6 +233,11 @@ int main(int argc, char **argv) {
 
     next();
     capture("4_compagnon_danse");
+    for (int i = 0; i < 5; i++) {  // des caresses espacées ne le font pas bouder, même en musique
+        tap(240, 160);
+        assert(ui_mood() == MOOD_HAPPY);
+        run(5000);
+    }
     notify(AMS_PLAYER, PLAYER_PLAYBACK, "0,0,71");
     run(1500);
     capture("4_compagnon");
@@ -231,6 +246,7 @@ int main(int argc, char **argv) {
     capture("4_compagnon_content");
     for (int i = 0; i < 4; i++) tap(240, 160);
     run(500);
+    assert(ui_mood() == MOOD_GRUMPY);
     capture("4_compagnon_boude");
     run(3000);
     db = 95;
@@ -243,19 +259,11 @@ int main(int argc, char **argv) {
     next();
     capture("5_reglages");
     assert(shown == 80);
-    drag(320, 195, 250, 195);
+    drag(320, 261, 250, 261);
     assert(prefs["lum"] < 60 && shown == prefs["lum"] && ui_page() == 4);
-    tap(270, 266);
-    assert(prefs["veille"] == 1);
-    run(31000);
-    assert(shown == 8);
-    tap(20, 160);
-    assert(shown == prefs["lum"]);
-    tap(184, 266);
-    assert(prefs["veille"] == 0);
-    tap(222, 46);
+    tap(222, 60);
     assert(prefs["accent"] == 1);
-    tap(295, 120);
+    tap(295, 160);
     assert(prefs["yeux"] == 1);
     capture("5_reglages_ocean");
 

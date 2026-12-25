@@ -37,8 +37,6 @@ static const lv_color_t NEGATIVE = LV_COLOR_MAKE(0xFF, 0x45, 0x3A);
 static const uint32_t ACCENTS[][2] = {{0xFF7A45, 0xFF2E7E}, {0x3EE0FF, 0x4A6DFF}, {0xD4FF4A, 0x2FE39A},
                                       {0xFFD84A, 0xFF8F3D}, {0xFFB3C2, 0xFF4D6D}, {0xFFFFFF, 0x9D9DAB}};
 static const int ACCENT_COUNT = 6;
-static const int SLEEP_SECONDS[] = {0, 30, 60, 300};
-static const char *const SLEEP_NAMES[] = {"Non", "30 s", "1 min", "5 min"};
 
 // Tout est dessiné en 480x320 puis réduit. En 320x240, le contenu fait 320x213, centré en hauteur.
 #ifndef UI_WIDTH
@@ -55,7 +53,7 @@ static lv_obj_t *pages[PAGE_COUNT], *dots[PAGE_COUNT];
 static int page = MUSIC;
 static MediaState media;
 
-static int accent, eye_style, sleep_choice, brightness;
+static int accent, eye_style, brightness;
 static lv_color_t accent_a, accent_b;
 static lv_style_t style_fill, style_accent_text;                 // suivent l'accent choisi
 
@@ -110,7 +108,6 @@ struct Painted {
     int x, y;  // position dans la page, pour le halo dessous
     void (*paint)(const Painted &image, int y, int x1, int x2, uint16_t *out);  // par-dessus le halo
 };
-static lv_image_decoder_t *painter;
 
 static void painted_init(Painted &image, int x, int y, int w, int h) {
     image.dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
@@ -154,7 +151,7 @@ static lv_result_t painter_line(lv_image_decoder_t *, lv_image_decoder_dsc_t *d,
 }
 
 static void painter_begin() {
-    painter = lv_image_decoder_create();
+    lv_image_decoder_t *painter = lv_image_decoder_create();
     lv_image_decoder_set_info_cb(painter, painter_info);
     lv_image_decoder_set_open_cb(painter, painter_open);
     lv_image_decoder_set_get_area_cb(painter, painter_line);
@@ -466,8 +463,10 @@ static Painted eyes_image;
 static Eye eyes[2];
 static Mood mood = MOOD_NEUTRAL, reaction = MOOD_NEUTRAL;
 static uint32_t reaction_until = 0, next_blink = 2000, next_look = 1500, next_whim = 9000, last_event = 0;
+static uint32_t last_pet = 0;
 static int pets = 0;
 static Face face = FACES[MOOD_NEUTRAL];
+int ui_mood() { return mood; }
 static float look_x, look_y, goal_x, goal_y, openness = 1;
 
 static void react(Mood m, uint32_t ms) {
@@ -478,7 +477,8 @@ static void react(Mood m, uint32_t ms) {
 
 // Une caresse le rend content ; insister le fait bouder.
 static void on_pet(lv_event_t *) {
-    pets = lv_tick_get() - last_event < 1500 ? pets + 1 : 1;
+    pets = lv_tick_get() - last_pet < 1500 ? pets + 1 : 1;
+    last_pet = lv_tick_get();
     react(pets >= 4 ? MOOD_GRUMPY : MOOD_HAPPY, 2500);
 }
 
@@ -565,19 +565,14 @@ static void update_companion(uint32_t now) {
 // ---------- Réglages ----------
 
 static const int OPT_X = 150;
-static lv_obj_t *accent_marks[ACCENT_COUNT], *eye_buttons[EYE_STYLES], *sleep_buttons[4], *brightness_slider, *brightness_label;
-
-static void show_choice(lv_obj_t *const *buttons, int count, int chosen) {
-    for (int i = 0; i < count; i++) {
-        lv_obj_set_style_border_color(buttons[i], i == chosen ? INK : HAIRLINE, 0);
-        lv_obj_set_style_border_width(buttons[i], i == chosen ? S(3) : 1, 0);
-    }
-}
+static lv_obj_t *accent_marks[ACCENT_COUNT], *eye_buttons[EYE_STYLES], *brightness_slider, *brightness_label;
 
 static void show_choices() {
     for (int i = 0; i < ACCENT_COUNT; i++) lv_obj_set_style_border_opa(accent_marks[i], i == accent ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    show_choice(eye_buttons, EYE_STYLES, eye_style);
-    show_choice(sleep_buttons, 4, sleep_choice);
+    for (int i = 0; i < EYE_STYLES; i++) {
+        lv_obj_set_style_border_color(eye_buttons[i], i == eye_style ? INK : HAIRLINE, 0);
+        lv_obj_set_style_border_width(eye_buttons[i], i == eye_style ? S(3) : 1, 0);
+    }
 }
 
 static void on_accent(lv_event_t *e) {
@@ -590,12 +585,6 @@ static void on_accent(lv_event_t *e) {
 static void on_eyes(lv_event_t *e) {
     eye_style = (int)(intptr_t)lv_event_get_user_data(e);
     pref_set("yeux", eye_style);
-    show_choices();
-}
-
-static void on_sleep(lv_event_t *e) {
-    sleep_choice = (int)(intptr_t)lv_event_get_user_data(e);
-    pref_set("veille", sleep_choice);
     show_choices();
 }
 
@@ -619,11 +608,11 @@ static void on_brightness(lv_event_t *e) {
 }
 
 static void build_settings(lv_obj_t *p) {
-    const char *names[] = {"Couleur", "Yeux", "Luminosité", "Veille"};
-    for (int i = 0; i < 4; i++) label(p, 24, 34 + i * 74, 120, LV_TEXT_ALIGN_LEFT, &font_18, INK2, names[i]);
+    const char *names[] = {"Couleur", "Yeux", "Luminosité"};
+    for (int i = 0; i < 3; i++) label(p, 24, 48 + i * 100, 120, LV_TEXT_ALIGN_LEFT, &font_18, INK2, names[i]);
 
     for (int i = 0; i < ACCENT_COUNT; i++) {
-        lv_obj_t *mark = accent_marks[i] = box(p, OPT_X + i * 49, 23, 46, 46, GROUND, LV_RADIUS_CIRCLE);
+        lv_obj_t *mark = accent_marks[i] = box(p, OPT_X + i * 49, 37, 46, 46, GROUND, LV_RADIUS_CIRCLE);
         lv_obj_set_style_bg_opa(mark, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_color(mark, INK, 0);
         lv_obj_set_style_border_width(mark, S(3), 0);
@@ -635,7 +624,7 @@ static void build_settings(lv_obj_t *p) {
     }
 
     for (int i = 0; i < EYE_STYLES; i++) {
-        lv_obj_t *b = eye_buttons[i] = pill(p, OPT_X + i * 98, 92, 92, 56);
+        lv_obj_t *b = eye_buttons[i] = pill(p, OPT_X + i * 98, 132, 92, 56);
         make_button(b, on_eyes, LV_EVENT_CLICKED, i);
         const EyeShape &s = EYE_SHAPES[i];
         for (int side = -1; side <= 1; side += 2) {
@@ -645,33 +634,18 @@ static void build_settings(lv_obj_t *p) {
         }
     }
 
-    brightness_slider = slider(p, OPT_X + 8, 190, 206, 5, 100);
-    brightness_label = label(p, 380, 182, 62, LV_TEXT_ALIGN_RIGHT, &font_18, INK, "");
+    brightness_slider = slider(p, OPT_X + 8, 256, 206, 5, 100);
+    brightness_label = label(p, 380, 248, 62, LV_TEXT_ALIGN_RIGHT, &font_18, INK, "");
     lv_slider_set_value(brightness_slider, brightness, LV_ANIM_OFF);
     show_brightness(brightness);
     lv_obj_add_event_cb(brightness_slider, on_brightness, LV_EVENT_ALL, nullptr);
 
-    for (int i = 0; i < 4; i++) {
-        lv_obj_t *b = sleep_buttons[i] = pill(p, OPT_X + i * 74, 242, 68, 52);
-        make_button(b, on_sleep, LV_EVENT_CLICKED, i);
-        lv_obj_center(label(b, 0, 0, 64, LV_TEXT_ALIGN_CENTER, &font_18, INK, SLEEP_NAMES[i]));
-    }
     show_choices();
-}
-
-// Veille : l'écran baisse après un moment sans toucher, et remonte au premier contact.
-static void update_sleep() {
-    static bool dimmed = false;
-    int seconds = SLEEP_SECONDS[sleep_choice];
-    bool dim = seconds && lv_display_get_inactive_time(nullptr) > (uint32_t)seconds * 1000;
-    if (dim == dimmed) return;
-    dimmed = dim;
-    brightness_show(dim ? LV_MIN(brightness, 8) : brightness);
 }
 
 // ---------- Système ----------
 
-enum { INFO_BATTERY, INFO_TEMP, INFO_UPTIME, INFO_RAM, INFO_PSRAM, INFO_VERSION, INFO_COUNT };
+enum { INFO_TEMP, INFO_UPTIME, INFO_VERSION, INFO_RAM, INFO_PSRAM, INFO_COUNT };
 static lv_obj_t *info[INFO_COUNT], *phone_dot, *phone_label;
 
 static void on_forget(lv_event_t *) { media_forget(); }
@@ -682,12 +656,12 @@ static void build_system(lv_obj_t *p) {
     phone_dot = box(chip, 16, 14, 10, 10, INK3, LV_RADIUS_CIRCLE);
     phone_label = label(chip, 34, 7, 166, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "");
 
-    const char *names[INFO_COUNT] = {"Batterie", "Puce", "Allumé", "RAM libre", "PSRAM libre", "Version"};
+    const char *names[INFO_COUNT] = {"Puce", "Allumé", "Version", "RAM libre", "PSRAM libre"};
     for (int i = 0; i < INFO_COUNT; i++) {
         int x = i < 3 ? 32 : 250, y = 104 + i % 3 * 40;
         label(p, x, y, 130, LV_TEXT_ALIGN_LEFT, &font_18, INK3, names[i]);
         info[i] = label(p, x + 100, y, 94, LV_TEXT_ALIGN_RIGHT, &font_18, INK, "");
-        if (i % 3 < 2) box(p, x, y + 31, 194, 1, HAIRLINE, 0);
+        if (i % 3 < 2 && i < INFO_COUNT - 1) box(p, x, y + 31, 194, 1, HAIRLINE, 0);
     }
     set_text(info[INFO_VERSION], FW_VERSION);
 
@@ -701,8 +675,6 @@ static void update_system() {
     char text[24];
     set_text(phone_label, media.connected ? "iPhone connecté" : "iPhone absent");
     lv_obj_set_style_bg_color(phone_dot, media.connected ? POSITIVE : INK3, 0);
-    snprintf(text, sizeof(text), s.battery_volts > 0 ? "%.1f V" : "--", s.battery_volts);
-    set_text(info[INFO_BATTERY], text);
     snprintf(text, sizeof(text), "%.0f °C", s.chip_temp);
     set_text(info[INFO_TEMP], text);
     snprintf(text, sizeof(text), "%u h %02u", (unsigned)(s.uptime_s / 3600), (unsigned)(s.uptime_s / 60 % 60));
@@ -726,7 +698,6 @@ static void on_gesture(lv_event_t *) {
     bool up = dir == LV_DIR_TOP;
     page = (page + (up ? 1 : PAGE_COUNT - 1)) % PAGE_COUNT;
     lv_indev_wait_release(indev);  // le bouton sous le doigt ne doit pas se déclencher
-    if (page == COMPANION) update_companion(lv_tick_get());  // l'accent a pu changer depuis
     lv_screen_load_anim(pages[page], up ? LV_SCR_LOAD_ANIM_MOVE_TOP : LV_SCR_LOAD_ANIM_MOVE_BOTTOM, 220, 0, false);
     show_dots();
 }
@@ -738,23 +709,21 @@ static void tick_fast(lv_timer_t *) {
 }
 
 static void tick_slow(lv_timer_t *) {
-    uint32_t now = lv_tick_get();
     bool was_connected = media.connected;
     media = media_get();
+    uint32_t now = lv_tick_get();  // après media_get(), sinon now - media.stamp peut être négatif
     if (media.connected && !was_connected) react(MOOD_HAPPY, 3000);
     if (media.playing) last_event = now;
     float db = mic_db();
     if (db >= DB_LOUD) react(MOOD_SURPRISED, 800);
     update_music(now);
     update_decibels(db);
-    update_sleep();
     if (page == SYSTEM) update_system();
 }
 
 void ui_begin() {
     accent = LV_CLAMP(0, pref_get("accent", 0), ACCENT_COUNT - 1);
     eye_style = LV_CLAMP(0, pref_get("yeux", EYES_CAPSULE), EYE_STYLES - 1);
-    sleep_choice = LV_CLAMP(0, pref_get("veille", 0), 3);
     brightness = LV_CLAMP(5, pref_get("lum", 80), 100);
     lv_style_init(&style_fill);
     lv_style_init(&style_accent_text);

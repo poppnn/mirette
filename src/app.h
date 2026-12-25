@@ -24,7 +24,6 @@ struct SystemInfo {
     uint32_t free_ram;
     uint32_t free_psram;
     float chip_temp;
-    float battery_volts;
     uint32_t uptime_s;
 };
 
@@ -36,3 +35,4 @@ float mic_db();                     // NAN tant qu'aucun micro n'est branché
 
 void ui_begin();
 int ui_page();
+int ui_mood();
