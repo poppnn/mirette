@@ -1,6 +1,9 @@
 # Tableau de bord
 
-Tableau de bord de voiture pour l'écran tactile JC3248W535 (ESP32-S3, 480×320).
+Tableau de bord de voiture pour deux écrans tactiles :
+
+- **JC3248W535** : 3,5 pouces, ESP32-S3, 480×320, capacitif (`env:ecran`)
+- **CYD ESP32-2432S028** : 2,8 pouces, ESP32, 320×240, résistif (`env:cyd`). Couleurs en négatif : appuyer une fois sur BOOT.
 
 **Installer depuis le navigateur** (Chrome ou Edge) : https://poppnn.github.io/car-dashboard-s3/
 
@@ -22,8 +25,8 @@ Six pages en boucle, par glissement vertical :
 
 | Commande | Effet |
 |---|---|
-| `pio run -t upload` | compile et flashe l'écran |
-| `pio run -e sim` puis `.pio/build/sim/program` | teste l'interface sur PC et écrit des captures dans `sim/out/` (dossier à créer) |
+| `pio run -e ecran -t upload` ou `-e cyd` | compile et flashe l'écran |
+| `pio run -e sim` puis `.pio/build/sim/program` | teste l'interface sur PC et écrit des captures dans `sim/out/` (dossier à créer) ; `sim_cyd` et `sim/out_cyd/` pour le CYD |
 
 Chaque push sur `main` lance les tests, compile et publie le web flasher.
 

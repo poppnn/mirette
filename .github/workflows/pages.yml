@@ -27,19 +27,21 @@ jobs:
       - run: pip install platformio==6.1.19
       - name: Tests de l'interface
         run: |
-          mkdir -p sim/out
-          pio run -e sim
+          mkdir -p sim/out sim/out_cyd
+          pio run -e sim -e sim_cyd
           .pio/build/sim/program
-      - name: Firmware
+          .pio/build/sim_cyd/program
+      - name: Firmwares
         run: |
           V="0.1.$(git rev-list --count HEAD)"
-          PLATFORMIO_BUILD_FLAGS="-DFW_VERSION='\"$V\"'" pio run -e ecran
-          B=.pio/build/ecran
-          cp $B/bootloader.bin $B/partitions.bin $B/firmware.bin docs/
-          cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin docs/
+          PLATFORMIO_BUILD_FLAGS="-DFW_VERSION='\"$V\"'" pio run -e ecran -e cyd
+          APP0=~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
+          mkdir -p docs/cyd
+          (cd .pio/build/ecran && cp bootloader.bin partitions.bin firmware.bin $APP0 "$GITHUB_WORKSPACE/docs/")
+          (cd .pio/build/cyd && cp bootloader.bin partitions.bin firmware.bin $APP0 "$GITHUB_WORKSPACE/docs/cyd/")
           # ?v= : le navigateur ne peut pas flasher une ancienne copie en cache
-          sed -i "s/\"version\": \"dev\"/\"version\": \"$V\"/; s/\.bin\"/.bin?v=$V\"/" docs/manifest.json
-          grep -q "firmware.bin?v=$V" docs/manifest.json
+          sed -i "s/\"version\": \"dev\"/\"version\": \"$V\"/; s/\.bin\"/.bin?v=$V\"/" docs/manifest*.json
+          [ "$(cat docs/manifest*.json | grep -c "firmware.bin?v=$V")" = 2 ]
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
