@@ -1,0 +1,32 @@
+// Apple Media Service : décodage des notifications et réglage du volume, sans dépendance matérielle.
+#pragma once
+#include <stdlib.h>
+#include <string.h>
+#include "app.h"
+
+enum : uint8_t { AMS_PLAYER = 0, AMS_TRACK = 2 };
+enum : uint8_t { PLAYER_PLAYBACK = 1, PLAYER_VOLUME = 2 };
+enum : uint8_t { TRACK_ARTIST = 0, TRACK_TITLE = 2 };
+
+// Trame : entité, attribut, drapeaux, puis texte UTF-8 sans zéro final.
+inline void ams_apply(MediaState &s, const uint8_t *data, size_t len) {
+    if (len < 3) return;
+    char text[128];
+    size_t n = len - 3 < sizeof(text) - 1 ? len - 3 : sizeof(text) - 1;
+    memcpy(text, data + 3, n);
+    text[n] = 0;
+
+    if (data[0] == AMS_TRACK && data[1] == TRACK_TITLE) strcpy(s.title, text);
+    else if (data[0] == AMS_TRACK && data[1] == TRACK_ARTIST) strcpy(s.artist, text);
+    else if (data[0] == AMS_PLAYER && data[1] == PLAYER_PLAYBACK) s.playing = text[0] == '1';
+    else if (data[0] == AMS_PLAYER && data[1] == PLAYER_VOLUME) {
+        float v = strtof(text, nullptr);
+        s.volume = !n ? -1 : v >= 0 && v <= 1 ? v : s.volume;
+    }
+}
+
+// L'iPhone n'accepte que « plus » et « moins », par crans de 1/16 : renvoie +1, -1, ou 0 une fois au plus près.
+inline int volume_step(float current, float target) {
+    const float half_step = 0.032f;
+    return target - current > half_step ? 1 : current - target > half_step ? -1 : 0;
+}

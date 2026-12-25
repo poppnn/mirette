@@ -1,0 +1,55 @@
+name: Compiler et publier le web flasher
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # la version = nombre de commits
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ hashFiles('platformio.ini') }}
+      - run: pip install platformio==6.1.19
+      - name: Tests de l'interface
+        run: |
+          mkdir -p sim/out
+          pio run -e sim
+          .pio/build/sim/program
+      - name: Firmware
+        run: |
+          V="0.1.$(git rev-list --count HEAD)"
+          PLATFORMIO_BUILD_FLAGS="-DFW_VERSION='\"$V\"'" pio run -e ecran
+          B=.pio/build/ecran
+          cp $B/bootloader.bin $B/partitions.bin $B/firmware.bin docs/
+          cp ~/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin docs/
+          # ?v= : le navigateur ne peut pas flasher une ancienne copie en cache
+          sed -i "s/\"version\": \"dev\"/\"version\": \"$V\"/; s/\.bin\"/.bin?v=$V\"/" docs/manifest.json
+          grep -q "firmware.bin?v=$V" docs/manifest.json
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
