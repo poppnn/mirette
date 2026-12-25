@@ -4,7 +4,7 @@
 #include "app.h"
 #include "board.h"
 
-const int BOARD_WIDTH = 320, BOARD_HEIGHT = 240, BOARD_BACKLIGHT = 21;
+const int BOARD_BACKLIGHT = 21;
 static const int PIN_TOUCH_CS = 33, PIN_BOOT = 0;
 
 static Arduino_DataBus *bus = new Arduino_ESP32SPI(2, 15, 14, 13, 12, HSPI);
@@ -44,8 +44,8 @@ bool board_touch(int *x, int *y) {
     digitalWrite(PIN_TOUCH_CS, HIGH);
     touch_spi.endTransaction();
     if (pressure < PRESSURE) return false;
-    *x = constrain(map(median(rx[0], rx[1], rx[2]), X_LEFT, X_RIGHT, 0, BOARD_WIDTH), 0, BOARD_WIDTH - 1);
-    *y = constrain(map(median(ry[0], ry[1], ry[2]), Y_TOP, Y_BOTTOM, 0, BOARD_HEIGHT), 0, BOARD_HEIGHT - 1);
+    *x = constrain(map(median(rx[0], rx[1], rx[2]), X_LEFT, X_RIGHT, 0, UI_WIDTH), 0, UI_WIDTH - 1);
+    *y = constrain(map(median(ry[0], ry[1], ry[2]), Y_TOP, Y_BOTTOM, 0, UI_HEIGHT), 0, UI_HEIGHT - 1);
     return true;
 }
 

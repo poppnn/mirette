@@ -2,6 +2,12 @@
 #pragma once
 #include <stdint.h>
 
+// Taille de l'écran ; platformio.ini la change pour le CYD
+#ifndef UI_WIDTH
+#define UI_WIDTH 480
+#define UI_HEIGHT 320
+#endif
+
 struct MediaState {
     bool connected;
     bool playing;

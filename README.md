@@ -19,7 +19,7 @@ Six pages en boucle, par glissement vertical :
    ![Compagnon](docs/img/compagnon.gif)
 
 5. **Réglages** : couleur (les 6 accents du M5Dial Music), style des yeux, luminosité.
-6. **Système** : état de l'iPhone, température, mémoire, version, oubli de l'iPhone.
+6. **Système** : état de l'iPhone, température, mémoire, version, oubli de l'iPhone (à oublier aussi dans les réglages Bluetooth de l'iPhone).
 
 ## Développer
 
@@ -30,4 +30,6 @@ Six pages en boucle, par glissement vertical :
 
 Chaque push sur `main` lance les tests, compile et publie le web flasher.
 
-Les polices de `src/fonts/` viennent de Manrope (licence OFL) et de Font Awesome 5 pour les icônes, converties avec `lv_font_conv --no-compress --bpp 4 --format lvgl`.
+Les titres peuvent être en alphabet latin, grec, cyrillique ou en japonais. Un caractère absent (emoji, arabe, coréen...) n'est pas affiché.
+
+Les polices de `src/fonts/` viennent de Manrope, Source Han Sans (japonais) et Font Awesome 5 (icônes), avec leurs licences à côté. Elles sont converties avec `lv_font_conv` ; la commande exacte est en tête de chaque fichier.

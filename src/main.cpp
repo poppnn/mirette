@@ -13,7 +13,12 @@ int pref_get(const char *key, int fallback) { return prefs.getInt(key, fallback)
 void pref_set(const char *key, int value) { prefs.putInt(key, value); }
 
 SystemInfo system_info() {
-    return {ESP.getFreeHeap(), ESP.getFreePsram(), temperatureRead(), millis() / 1000};
+#if CONFIG_IDF_TARGET_ESP32
+    float temp = NAN;  // le capteur de l'ESP32 classique n'est pas étalonné, il affiche souvent 53 °C en permanence
+#else
+    float temp = temperatureRead();
+#endif
+    return {ESP.getFreeHeap(), ESP.getFreePsram(), temp, millis() / 1000};
 }
 
 float mic_db() { return NAN; }
@@ -33,10 +38,10 @@ void setup() {
 
     lv_init();
     lv_tick_set_cb([]() -> uint32_t { return millis(); });
-    const size_t buffer_size = BOARD_WIDTH * 40 * 2;
+    const size_t buffer_size = UI_WIDTH * 40 * 2;
     void *buffer = heap_caps_malloc(buffer_size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!buffer) halt("Memoire insuffisante");
-    lv_display_t *display = lv_display_create(BOARD_WIDTH, BOARD_HEIGHT);
+    lv_display_t *display = lv_display_create(UI_WIDTH, UI_HEIGHT);
     lv_display_set_buffers(display, buffer, nullptr, buffer_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
     lv_display_set_flush_cb(display, [](lv_display_t *d, const lv_area_t *a, uint8_t *pixels) {
         board_draw(a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a), (uint16_t *)pixels, lv_display_flush_is_last(d));

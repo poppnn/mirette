@@ -39,10 +39,6 @@ static const uint32_t ACCENTS[][2] = {{0xFF7A45, 0xFF2E7E}, {0x3EE0FF, 0x4A6DFF}
 static const int ACCENT_COUNT = 6;
 
 // Tout est dessiné en 480x320 puis réduit. En 320x240, le contenu fait 320x213, centré en hauteur.
-#ifndef UI_WIDTH
-#define UI_WIDTH 480
-#define UI_HEIGHT 320
-#endif
 static const int W = UI_WIDTH, H = UI_HEIGHT;
 static const float SCALE = W / 480.0f;
 static int S(int v) { return (int)lroundf(v * SCALE); }
@@ -675,7 +671,7 @@ static void update_system() {
     char text[24];
     set_text(phone_label, media.connected ? "iPhone connecté" : "iPhone absent");
     lv_obj_set_style_bg_color(phone_dot, media.connected ? POSITIVE : INK3, 0);
-    snprintf(text, sizeof(text), "%.0f °C", s.chip_temp);
+    snprintf(text, sizeof(text), isnan(s.chip_temp) ? "--" : "%.0f °C", s.chip_temp);
     set_text(info[INFO_TEMP], text);
     snprintf(text, sizeof(text), "%u h %02u", (unsigned)(s.uptime_s / 3600), (unsigned)(s.uptime_s / 60 % 60));
     set_text(info[INFO_UPTIME], text);

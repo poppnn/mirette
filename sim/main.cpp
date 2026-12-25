@@ -27,13 +27,9 @@ int pref_get(const char *k, int d) { return prefs.count(k) ? prefs[k] : d; }
 void pref_set(const char *k, int v) { prefs[k] = v; }
 float mic_db() { return db; }
 
-#ifndef UI_WIDTH
-#define UI_WIDTH 480
-#define UI_HEIGHT 320
-#define OUT "sim/out/"
-#else
-#define OUT "sim/out_cyd/"
-#endif
+static const char *const OUT = UI_WIDTH == 480 ? "sim/out/" : "sim/out_cyd/";
+LV_FONT_DECLARE(font_18)
+LV_FONT_DECLARE(font_32)
 static uint32_t now_ms = 0;
 static uint16_t frame[UI_HEIGHT][UI_WIDTH];
 static lv_indev_data_t finger;
@@ -66,7 +62,7 @@ static void write_frame(FILE *f) {
 
 static void capture(const char *name) {
     char path[64];
-    snprintf(path, sizeof(path), OUT "%s.ppm", name);
+    snprintf(path, sizeof(path), "%s%s.ppm", OUT, name);
     FILE *f = fopen(path, "wb");
     assert(f && "lancer depuis la racine du projet, avec le dossier sim/out");
     write_frame(f);
@@ -125,7 +121,7 @@ static void test_protocol() {
 // « program film <accent> <yeux> » : images du compagnon, à assembler en vidéo.
 static void film(int accent, int eyes) {
     char path[64];
-    snprintf(path, sizeof(path), OUT "film_%d.ppm", eyes);
+    snprintf(path, sizeof(path), "%sfilm_%d.ppm", OUT, eyes);
     FILE *f = fopen(path, "wb");
     assert(f);
     auto record = [&](int ms, const char *name) {
@@ -195,6 +191,15 @@ int main(int argc, char **argv) {
     capture("1_attente");
 
     media.connected = true;
+    notify(AMS_TRACK, TRACK_TITLE, "夜に駆ける \U0001F525 Καλημέρα");
+    notify(AMS_TRACK, TRACK_ARTIST, "椎名林檎");
+    run(300);
+    capture("1_langues");
+    lv_font_glyph_dsc_t glyph;
+    for (uint32_t letter : {0x591Cu, 0x03BCu, 0x00E9u, 0x0434u}) {  // 夜 μ é д
+        assert(lv_font_get_glyph_dsc(&font_18, &glyph, letter, 0));
+        assert(lv_font_get_glyph_dsc(&font_32, &glyph, letter, 0));
+    }
     notify(AMS_TRACK, TRACK_TITLE, "Midnight City");
     notify(AMS_TRACK, TRACK_ARTIST, "M83");
     notify(AMS_TRACK, TRACK_DURATION, "244");

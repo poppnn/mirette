@@ -1,9 +1,10 @@
 // JC3248W535 : ESP32-S3, AXS15231B 480x320 en QSPI, tactile capacitif.
 #include <Arduino_GFX_Library.h>
 #include <Wire.h>
+#include "app.h"
 #include "board.h"
 
-const int BOARD_WIDTH = 480, BOARD_HEIGHT = 320, BOARD_BACKLIGHT = 1;
+const int BOARD_BACKLIGHT = 1;
 static const int PIN_TOUCH_SDA = 4, PIN_TOUCH_SCL = 8;
 static const uint8_t TOUCH_ADDR = 0x3B;
 
@@ -36,9 +37,9 @@ bool board_touch(int *x, int *y) {
     Wire.readBytes(d, sizeof(d));
 
     int raw_x = (d[2] & 0x0F) << 8 | d[3], raw_y = (d[4] & 0x0F) << 8 | d[5];
-    if (d[1] < 1 || d[1] > 2 || raw_x > BOARD_HEIGHT || raw_y > BOARD_WIDTH) return false;
-    *x = min(raw_y, BOARD_WIDTH - 1);
-    *y = constrain(BOARD_HEIGHT - raw_x, 0, BOARD_HEIGHT - 1);
+    if (d[1] < 1 || d[1] > 2 || raw_x > UI_HEIGHT || raw_y > UI_WIDTH) return false;
+    *x = min(raw_y, UI_WIDTH - 1);
+    *y = constrain(UI_HEIGHT - raw_x, 0, UI_HEIGHT - 1);
     return true;
 }
 
