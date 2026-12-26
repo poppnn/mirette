@@ -40,7 +40,7 @@ bool clock_now(ClockTime *t) {
     *t = clock_value;
     return t->year != 0;
 }
-void led_page(bool open) { leds = open ? LED_CONNECTED : LED_OFF; }
+void led_enable(bool on) { leds = on ? LED_CONNECTED : LED_OFF; }
 LedStatus led_status() { return leds; }
 void net_restart(NetMode mode) { net_mode = mode; }
 NetStatus net_status() { return net; }
@@ -162,6 +162,9 @@ static void test_rules() {
     const uint8_t on[] = {0x33, 0x01, 0x01};
     govee_frame(frame, on, 3);
     assert(frame[19] == (0x33 ^ 1 ^ 1) && frame[3] == 0);
+    const uint8_t alive[] = {0xAA, 0x01};
+    govee_frame(frame, alive, 2);
+    assert(frame[19] == 0xAB);
     assert(hue_color(0) == 0xFF0000 && hue_color(120) == 0x00FF00 && hue_color(240) == 0x0000FF && hue_color(60) == 0xFFFF00);
     assert(led_bar_level(100) == 100 && led_bar_level(5) > 20);
 
@@ -452,7 +455,7 @@ int main(int argc, char **argv) {
     tap(220, 112);
     assert(prefs["micro"] == 0 && !mic_wanted);
     tap(370, 268);
-    assert(prefs["led"] == 1);
+    assert(prefs["led"] == 1 && leds == LED_CONNECTED);
     capture("5_reglages_options");
 
     // La page LED existe maintenant, juste avant les réglages.
@@ -465,14 +468,14 @@ int main(int argc, char **argv) {
     int hue = prefs["ledteinte"];
     capture("8_led");
     drag(200, 207, 200, 60);  // glisser depuis le curseur : la page change, la couleur reste
-    assert(ui_page() == 5 && leds == LED_OFF && setting(SET_LED_HUE) == hue);
+    assert(ui_page() == 5 && leds == LED_CONNECTED && setting(SET_LED_HUE) == hue);
     drag(240, 100, 240, 280);
     tap(370, 74);
     assert(prefs["ledon"] == 0);
     next();
     tap(395, 38);
     tap(220, 268);
-    assert(prefs["led"] == 0);
+    assert(prefs["led"] == 0 && leds == LED_OFF);
 
     next();
     assert(ui_page() == 6);

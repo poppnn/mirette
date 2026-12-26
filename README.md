@@ -15,7 +15,7 @@ Les pages tournent en boucle par glissement vertical. Spectre, Décibels, Compag
 
    ![Compagnon](docs/img/compagnon.gif)
 
-5. **LED** : barre Govee H7090 (option). Reliée seulement quand la page est ouverte.
+5. **LED** : barre Govee H7090 (option). Reliée en permanence, elle reprend son dernier réglage au démarrage.
 6. **Réglages** : style, écran, iPhone, options. Tous les réglages sont dans la table `SETTINGS` (`src/settings.h`), qui construit aussi la page web.
 7. **Système** : infos, page web, mise à jour sans fil, oubli de l'iPhone (à oublier aussi dans ses réglages Bluetooth).
 

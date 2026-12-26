@@ -806,7 +806,10 @@ static void change(SettingId id, int value) {
     if (!setting_set(id, value)) return;
     if (id == SET_ACCENT) apply_accent();
     if (id == SET_MIC) mic_enable(value);
-    if (id == SET_LED) layout_dots();
+    if (id == SET_LED) {
+        led_enable(value);
+        layout_dots();
+    }
     show_row(id);
     update_brightness();
 }
@@ -1069,7 +1072,6 @@ static void on_gesture(lv_event_t *) {
     do page = (page + (up ? 1 : PAGE_COUNT - 1)) % PAGE_COUNT;
     while (!page_enabled(page));
     lv_indev_wait_release(indev);  // le bouton sous le doigt ne doit pas se déclencher
-    led_page(page == LEDS);
     lv_screen_load_anim(pages[page], up ? LV_SCR_LOAD_ANIM_MOVE_TOP : LV_SCR_LOAD_ANIM_MOVE_BOTTOM, 220, 0, false);
     show_dots();
 }
@@ -1126,6 +1128,7 @@ static lv_obj_t *new_page() {
 void ui_begin() {
     ui_common_begin();
     mic_enable(setting(SET_MIC));
+    led_enable(setting(SET_LED));
     bond.points = LV_CLAMP(0, pref_get("lien", 200), 1000);
     bond.last_day = pref_get("jour", 0);
 

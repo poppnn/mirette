@@ -40,7 +40,7 @@ void phone_answer(bool accept);
 bool clock_now(ClockTime *t);  // false tant que l'iPhone n'a pas donné l'heure
 
 enum LedStatus { LED_OFF, LED_SEARCHING, LED_CONNECTED };
-void led_page(bool open);
+void led_enable(bool on);  // cherche la barre et reste connecté
 LedStatus led_status();
 
 // Page web de réglages et mise à jour : l'écran redémarre sans Bluetooth, dont la mémoire sert au Wi-Fi.
