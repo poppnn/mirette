@@ -2,6 +2,7 @@
 // Tout tourne dans media_task : les écritures attendent la réponse de l'iPhone sans figer l'écran.
 #include <Arduino.h>
 #include <NimBLEDevice.h>
+#include <deque>
 #include <map>
 #include <mutex>
 #include <vector>
@@ -27,7 +28,10 @@ static std::map<std::string, std::string> app_names;  // identifiant -> nom affi
 
 // Une seule demande à la fois, la réponse arrive en morceaux sur DATA
 static enum { IDLE, WAIT_NOTIF, WAIT_APP } waiting = IDLE;
-static uint32_t asked_uid, asked_at, call_uid;
+struct Ask { uint32_t uid; bool call; };
+static std::deque<Ask> asks;  // demandes en attente, les appels d'abord
+static Ask asked;
+static uint32_t asked_at, call_uid;
 static int asked_count;
 static std::string reply[4];
 static volatile int answer = -1;  // 0 refuser, 1 répondre
@@ -47,6 +51,7 @@ void ancs_reset() {
     control = nullptr;
     waiting = IDLE;
     answer = -1;
+    asks.clear();
     if (events) xQueueReset(events);
     std::lock_guard<std::mutex> lock(phone_mutex);
     phone.call = false;
@@ -75,10 +80,13 @@ static bool ask(const std::vector<uint8_t> &request) {
     return control->writeValue(request.data(), request.size(), true);
 }
 
-static void ask_notif(uint32_t uid, bool with_message) {
+static void ask_next() {
+    asked = asks.front();
+    asks.pop_front();
+    uint32_t uid = asked.uid;
+    bool with_message = !asked.call && setting(SET_NOTIFS) == 2;
     std::vector<uint8_t> r = {GET_NOTIF, (uint8_t)uid, (uint8_t)(uid >> 8), (uint8_t)(uid >> 16), (uint8_t)(uid >> 24), ATTR_APP, ATTR_TITLE, 90, 0};
     if (with_message) r.insert(r.end(), {ATTR_MESSAGE, 150, 0});
-    asked_uid = uid;
     asked_count = with_message ? 3 : 2;
     for (auto &text : reply) text.clear();
     if (ask(r)) waiting = WAIT_NOTIF;
@@ -103,10 +111,10 @@ static void read_reply() {
         r = received;
     }
     if (waiting == WAIT_NOTIF) {
-        if (r.size() < 5 || r[0] != GET_NOTIF || le32(&r[1]) != asked_uid) return;
+        if (r.size() < 5 || r[0] != GET_NOTIF || le32(&r[1]) != asked.uid) return;
         if (!ancs_attributes(&r[5], r.size() - 5, asked_count, reply)) return;
         waiting = IDLE;
-        if (asked_uid == call_uid) {
+        if (asked.call) {
             std::lock_guard<std::mutex> lock(phone_mutex);
             if (!reply[ATTR_TITLE].empty()) copy_text(phone.caller, sizeof(phone.caller), reply[ATTR_TITLE]);
             return;
@@ -139,26 +147,28 @@ void ancs_poll() {
         read_reply();
         if (waiting != IDLE && millis() - asked_at > 3000) waiting = IDLE;  // réponse perdue
     }
+    // Les annonces sont lues même pendant une demande : un appel s'affiche tout de suite, son nom suit.
     Event e;
-    while (waiting == IDLE && xQueueReceive(events, &e, 0)) {
-        if (e.id == EVENT_REMOVED && e.uid == call_uid) {
+    while (xQueueReceive(events, &e, 0)) {
+        if (e.id == EVENT_REMOVED) {
+            for (size_t i = asks.size(); i-- > 0;)
+                if (asks[i].uid == e.uid) asks.erase(asks.begin() + i);
             std::lock_guard<std::mutex> lock(phone_mutex);
-            phone.call = false;  // décroché, refusé ou raccroché
+            if (e.uid == call_uid) phone.call = false;  // décroché, refusé ou raccroché
         }
         if (e.id != EVENT_ADDED || e.flags & FLAG_OLD) continue;
         if (e.category == CATEGORY_CALL) {
             if (!setting(SET_CALLS)) continue;
             call_uid = e.uid;
-            {
-                std::lock_guard<std::mutex> lock(phone_mutex);
-                phone.call = true;
-                strcpy(phone.caller, "Appel entrant");
-            }
-            ask_notif(e.uid, false);
-        } else if (setting(SET_NOTIFS) && !(e.flags & FLAG_SILENT)) {
-            ask_notif(e.uid, setting(SET_NOTIFS) == 2);
+            asks.push_front({e.uid, true});
+            std::lock_guard<std::mutex> lock(phone_mutex);
+            phone.call = true;
+            strcpy(phone.caller, "Appel entrant");
+        } else if (setting(SET_NOTIFS) && !(e.flags & FLAG_SILENT) && asks.size() < 8) {
+            asks.push_back({e.uid, false});
         }
     }
+    if (waiting == IDLE && !asks.empty()) ask_next();
 }
 
 PhoneState phone_get() {

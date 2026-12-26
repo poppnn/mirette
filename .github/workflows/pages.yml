@@ -25,11 +25,12 @@ jobs:
           path: ~/.platformio
           key: pio-${{ hashFiles('platformio.ini') }}
       - run: pip install platformio==6.1.19
-      - name: Tests de l'interface
+      - name: Tests
         run: |
           mkdir -p sim/out
-          pio run -e sim
+          pio run -e sim -e iphone
           .pio/build/sim/program
+          .pio/build/iphone/program
       - name: Firmware
         run: |
           V="0.2.$(git rev-list --count HEAD)"

@@ -21,11 +21,11 @@ Les pages tournent en boucle par glissement vertical. Spectre, Décibels, Compag
 
 L'heure, les appels et les notifications viennent de l'iPhone et s'affichent par-dessus toutes les pages.
 
-La page web et la mise à jour redémarrent l'écran sans Bluetooth, le temps de la session. L'écran crée alors le Wi-Fi « Mirette », avec un mot de passe tiré au sort. La mise à jour passe par le partage de connexion de l'iPhone et vérifie le certificat de GitHub (`src/ota_roots.h`).
+La page web et la mise à jour redémarrent l'écran sans Bluetooth, le temps de la session. L'écran crée alors le Wi-Fi « Mirette », avec un mot de passe tiré au sort. La mise à jour passe par le partage de connexion de l'iPhone et vérifie le certificat de GitHub (`src/ota_roots.h`). La nouvelle version n'est gardée qu'au premier toucher de l'écran, sinon la précédente revient au démarrage suivant.
 
 ## Micro (option)
 
-Sans micro, l'écran ne connaît que le titre et la lecture : l'iPhone n'envoie pas le son en Bluetooth LE. Avec un INMP441, tout suit le vrai son. L'activer dans Réglages > Micro.
+Sans micro, l'écran ne connaît que le titre et la lecture : l'iPhone n'envoie pas le son en Bluetooth LE. Avec un INMP441, tout suit le vrai son. L'activer dans Réglages > Options > Micro.
 
 | INMP441 | JC3248W535 |
 |---|---|
@@ -41,6 +41,7 @@ Sans micro, l'écran ne connaît que le titre et la lecture : l'iPhone n'envoie 
 |---|---|
 | `pio run -t upload` | compile et flashe l'écran |
 | `pio run -e sim` puis `.pio/build/sim/program` | teste l'interface sur PC et écrit des captures dans `sim/out/` (dossier à créer) |
+| `pio run -e iphone` puis `.pio/build/iphone/program` | rejoue les appels et notifications d'un faux iPhone |
 
 Affichage : le cœur 1 dessine dans une image en PSRAM pendant que le cœur 0 envoie la précédente par DMA (`src/board_jc3248.cpp`). La page Système montre les images par seconde du dernier glissement et des yeux.
 

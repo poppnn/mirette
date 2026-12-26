@@ -46,11 +46,12 @@ void net_restart(NetMode mode) {
 // ---------- Page web ----------
 
 static void web_task(void *) {
-    // Mot de passe tiré au sort à chaque session, montré seulement sur l'écran
-    char password[9];
-    snprintf(password, sizeof(password), "%08u", (unsigned)(esp_random() % 100000000));
     WiFi.persistent(false);
     WiFi.mode(WIFI_AP);
+    // Mot de passe tiré au sort à chaque session, montré seulement sur l'écran. Après l'allumage de la radio, qui
+    // rend le hasard de la puce fiable.
+    char password[9];
+    snprintf(password, sizeof(password), "%08u", (unsigned)(esp_random() % 100000000));
     if (!WiFi.softAP("Mirette", password, 1, 0, 2)) {
         show("Erreur", "Le Wi-Fi n'a pas démarré");
         vTaskDelete(nullptr);
@@ -220,8 +221,8 @@ static void update_task(void *) {
         if (!error.length()) error = install(version);
         if (error.length()) show("Échec", "La version actuelle est gardée", error);
         else {
-            show("Terminé", "Version " + version, "Redémarrage");
-            delay(2000);
+            show("Terminé", "Version " + version, "Après le redémarrage, touche l'écran pour la garder");
+            delay(5000);
             net_restart(NET_NONE);
         }
     }

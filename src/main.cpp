@@ -1,6 +1,7 @@
 // Tableau de bord : relie l'interface à la carte et garde les réglages.
 #include <Arduino.h>
 #include <Preferences.h>
+#include <esp_ota_ops.h>
 #include <lvgl.h>
 #include "app.h"
 #include "board.h"
@@ -15,6 +16,16 @@ void pref_set(const char *key, int value) { prefs.putInt(key, value); }
 
 SystemInfo system_info() {
     return {ESP.getFreeHeap(), ESP.getFreePsram(), temperatureRead(), millis() / 1000, getCpuFrequencyMhz()};
+}
+
+// Une version reçue sans fil n'est gardée qu'au premier toucher. Si elle plante ou laisse l'écran noir, la puce
+// reprend la précédente au démarrage suivant.
+extern "C" bool verifyRollbackLater() { return true; }
+
+static void keep_version() {
+    static bool kept = false;
+    if (!kept) esp_ota_mark_app_valid_cancel_rollback();
+    kept = true;
 }
 
 static void halt(const char *message) {
@@ -52,6 +63,7 @@ void setup() {
         out->point.x = x;
         out->point.y = y;
         out->state = LV_INDEV_STATE_PRESSED;
+        keep_version();
     });
 
     settings_load();

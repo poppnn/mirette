@@ -47,11 +47,7 @@ static const uint32_t ACCENTS[][2] = {{0xFF7A45, 0xFF2E7E}, {0x3EE0FF, 0x4A6DFF}
                                       {0xFFD84A, 0xFF8F3D}, {0xFFB3C2, 0xFF4D6D}, {0xFFFFFF, 0x9D9DAB}};
 static const int ACCENT_COUNT = 6;
 
-// Coordonnées écrites en 480x320 ; S() les adapterait à un autre écran.
 static const int W = UI_WIDTH, H = UI_HEIGHT;
-static const float SCALE = W / 480.0f;
-static int S(int v) { return (int)lroundf(v * SCALE); }
-static const int TOP = (H - W * 2 / 3) / 2;
 
 enum Page { MUSIC, SPECTRUM, DECIBELS, COMPANION, LEDS, OPTIONS, SYSTEM, PAGE_COUNT };
 static lv_obj_t *pages[PAGE_COUNT], *dots[PAGE_COUNT];
@@ -90,7 +86,7 @@ static uint16_t halo_colors[64][16];
 static void build_halo() {
     for (int y = 0; y < H / 2; y++)
         for (int x = 0; x < W / 4; x++) {
-            float dx = (2 * x + 1 - W / 2) / SCALE * 0.5f, dy = (2 * y + 1) / SCALE + 40;
+            float dx = (2 * x + 1 - W / 2) * 0.5f, dy = (2 * y + 1) + 40;
             float d = sqrtf(dx * dx + dy * dy) * 0.75f;
             float a = d > 115 ? 0.06f * (210 - d) / 95 : 0.06f + 0.26f * (115 - d) / 85;
             halo[y][x] = (uint8_t)(LV_CLAMP(0.0f, a, 0.32f) / 0.32f * 63);
@@ -187,11 +183,11 @@ static void apply_accent() {
 static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, lv_color_t color, int radius) {
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
-    lv_obj_set_pos(o, S(x), S(y));
-    lv_obj_set_size(o, S(w), LV_MAX(1, S(h)));
+    lv_obj_set_pos(o, x, y);
+    lv_obj_set_size(o, w, LV_MAX(1, h));
     lv_obj_set_style_bg_color(o, color, 0);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(o, S(radius), 0);
+    lv_obj_set_style_radius(o, radius, 0);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
     return o;
@@ -206,8 +202,8 @@ static lv_obj_t *accent_box(lv_obj_t *parent, int x, int y, int w, int h, int ra
 
 static lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, lv_text_align_t align, const lv_font_t *font, lv_color_t color, const char *text) {
     lv_obj_t *l = lv_label_create(parent);
-    lv_obj_set_pos(l, S(x), S(y));
-    lv_obj_set_width(l, S(w));
+    lv_obj_set_pos(l, x, y);
+    lv_obj_set_width(l, w);
     lv_obj_set_style_text_align(l, align, 0);
     lv_obj_set_style_text_font(l, font, 0);
     lv_obj_set_style_text_color(l, color, 0);
@@ -217,7 +213,7 @@ static lv_obj_t *label(lv_obj_t *parent, int x, int y, int w, lv_text_align_t al
 
 static lv_obj_t *caption(lv_obj_t *parent, int y, const char *text) {
     lv_obj_t *l = label(parent, 40, y, 400, LV_TEXT_ALIGN_CENTER, &font_caption, INK3, text);
-    lv_obj_set_style_text_letter_space(l, S(2), 0);
+    lv_obj_set_style_text_letter_space(l, 2, 0);
     return l;
 }
 
@@ -236,15 +232,15 @@ static lv_obj_t *pill(lv_obj_t *parent, int x, int y, int w, int h) {
 
 static lv_obj_t *slider(lv_obj_t *parent, int x, int y, int w, int min, int max) {
     lv_obj_t *s = lv_slider_create(parent);
-    lv_obj_set_pos(s, S(x), S(y));
-    lv_obj_set_size(s, S(w), S(10));
-    lv_obj_set_ext_click_area(s, S(22));
+    lv_obj_set_pos(s, x, y);
+    lv_obj_set_size(s, w, 10);
+    lv_obj_set_ext_click_area(s, 22);
     lv_slider_set_range(s, min, max);
     lv_obj_set_style_bg_color(s, SURFACE2, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(s, LV_OPA_COVER, LV_PART_MAIN);
     lv_obj_set_style_bg_color(s, INK, LV_PART_INDICATOR);
     lv_obj_set_style_bg_color(s, INK, LV_PART_KNOB);
-    lv_obj_set_style_pad_all(s, S(8), LV_PART_KNOB);
+    lv_obj_set_style_pad_all(s, 8, LV_PART_KNOB);
     return s;
 }
 
@@ -290,11 +286,11 @@ static void FAST paint_ring(const Painted &image, int y, int x1, int x2, uint16_
 }
 
 static void ring_begin(Ring &r, lv_obj_t *parent, int cx, int cy, int size, int width, float start, float sweep) {
-    int x = S(cx - size / 2), y = S(cy - size / 2);
-    painted_init(r.image, x, y + TOP, S(size), S(size));
+    int x = (cx - size / 2), y = (cy - size / 2);
+    painted_init(r.image, x, y, size, size);
     r.image.paint = paint_ring;
-    r.width = width * SCALE;
-    r.radius = S(size) / 2.0f - r.width / 2 - 1;
+    r.width = width;
+    r.radius = size / 2.0f - r.width / 2 - 1;
     r.start = start;
     r.sweep = sweep;
     for (int i = 0; i < 3; i++) ring_cap(r, i, i == 1);
@@ -352,7 +348,7 @@ static void build_music(lv_obj_t *p) {
     lv_label_set_long_mode(title_label, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     artist_label = label(p, 40, 84, 400, LV_TEXT_ALIGN_CENTER, &font_18, INK2, "");
     lv_label_set_long_mode(artist_label, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_height(artist_label, S(26));
+    lv_obj_set_height(artist_label, 26);
 
     ring_begin(progress_ring, p, 240, 186, 134, 7, -90, 360);
     lv_obj_t *play = accent_box(p, 188, 134, 104, 104, LV_RADIUS_CIRCLE);
@@ -665,11 +661,11 @@ static void refresh_face() {
 }
 
 static void build_companion(lv_obj_t *p) {
-    painted_init(eyes_image, S(EYES_X), S(EYES_Y) + TOP, S(EYES_W), S(EYES_H));
+    painted_init(eyes_image, EYES_X, EYES_Y, EYES_W, EYES_H);
     eyes_image.paint = paint_eyes;
     eyes_obj = lv_image_create(p);
     lv_image_set_src(eyes_obj, &eyes_image);
-    lv_obj_set_pos(eyes_obj, S(EYES_X), S(EYES_Y));
+    lv_obj_set_pos(eyes_obj, EYES_X, EYES_Y);
     lv_obj_add_flag(p, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(p, on_pet, LV_EVENT_SHORT_CLICKED, nullptr);
 }
@@ -732,8 +728,8 @@ static void update_companion(uint32_t now) {
     static float drop;
     build_sprite(current_outfit());
     drop += (OUTFIT_DROP[current_outfit()] - drop) * ease(0.25f);
-    face_x = (EYES_W / 2 + look_x * 0.6f + sway * 12) * SCALE;
-    face_y = (EYES_H / 2 + drop + look_y * 0.6f + breath - 10 * bump) * SCALE;
+    face_x = EYES_W / 2 + look_x * 0.6f + sway * 12;
+    face_y = EYES_H / 2 + drop + look_y * 0.6f + breath - 10 * bump;
     for (int i = 0; i < 2; i++) {
         Eye &e = eyes[i];
         float side = i ? 1 : -1, scale = 1 + side * face.uneven;
@@ -756,7 +752,6 @@ static void update_companion(uint32_t now) {
             const float *group = levels + (i ? b : EYE_BARS - 1 - b) * (AUDIO_BANDS / EYE_BARS);
             e.bars[b] = LV_MIN(0.96f, 0.12f + 1.2f * (group[0] + group[1] + group[2] + group[3]) / 4);
         }
-        for (float *v : {&e.cx, &e.cy, &e.w, &e.h, &e.r, &e.pupil_x, &e.pupil_y, &e.pupil_r}) *v *= SCALE;
     }
     refresh_face();
 }
@@ -796,7 +791,7 @@ static void show_leds() {
     bool on = setting(SET_LED_ON);
     set_text(led_power_label, on ? "Allumées" : "Éteintes");
     lv_obj_set_style_border_color(led_power, on ? INK : HAIRLINE, 0);
-    lv_obj_set_style_border_width(led_power, on ? S(3) : 1, 0);
+    lv_obj_set_style_border_width(led_power, on ? 3 : 1, 0);
     for (int i = 0; i < 9; i++) lv_obj_set_style_border_opa(led_marks[i], i == setting(SET_LED_COLOR) ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_color(led_hue, lv_color_hex(hue_color(setting(SET_LED_HUE))), LV_PART_KNOB);
     if (!lv_slider_is_dragged(led_hue)) lv_slider_set_value(led_hue, setting(SET_LED_HUE), LV_ANIM_OFF);
@@ -853,7 +848,7 @@ static void build_leds(lv_obj_t *p) {
         lv_obj_t *mark = led_marks[i] = box(p, 20 + i * 47, 120, 46, 46, GROUND, LV_RADIUS_CIRCLE);
         lv_obj_set_style_bg_opa(mark, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_color(mark, INK, 0);
-        lv_obj_set_style_border_width(mark, S(3), 0);
+        lv_obj_set_style_border_width(mark, 3, 0);
         make_button(mark, on_led_color, LV_EVENT_CLICKED, i);
         lv_obj_center(box(mark, 0, 0, 34, 34, lv_color_hex(LED_COLORS[i]), LV_RADIUS_CIRCLE));
     }
@@ -866,7 +861,7 @@ static void build_leds(lv_obj_t *p) {
     lv_obj_set_style_bg_grad(led_hue, &rainbow, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(led_hue, LV_OPA_TRANSP, LV_PART_INDICATOR);
     lv_obj_set_style_border_color(led_hue, INK, LV_PART_KNOB);
-    lv_obj_set_style_border_width(led_hue, S(3), LV_PART_KNOB);
+    lv_obj_set_style_border_width(led_hue, 3, LV_PART_KNOB);
     lv_obj_add_event_cb(led_hue, on_led_slider, LV_EVENT_ALL, (void *)SET_LED_HUE);
     label(p, 24, 252, 110, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "Intensité");
     led_level = slider(p, 140, 260, 290, 5, 100);
@@ -904,7 +899,7 @@ static void show_row(SettingId id) {
     for (int i = 0; i < r.count; i++) {
         bool chosen = i == value;
         lv_obj_set_style_border_color(r.choices[i], chosen ? INK : HAIRLINE, 0);
-        lv_obj_set_style_border_width(r.choices[i], chosen ? S(3) : 1, 0);
+        lv_obj_set_style_border_width(r.choices[i], chosen ? 3 : 1, 0);
         if (id == SET_ACCENT) lv_obj_set_style_border_opa(r.choices[i], chosen ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     }
     if (r.slider) lv_slider_set_value(r.slider, value, LV_ANIM_OFF);
@@ -999,7 +994,7 @@ static void build_row(lv_obj_t *p, SettingId id, int y) {  // y : milieu de la l
                 const EyeShape &shape = EYE_SHAPES[i];
                 for (int side = -1; side <= 1; side += 2) {
                     lv_obj_t *eye = accent_box(b, 0, 0, (int)(shape.w / 5.4f), (int)(shape.h / 5.4f), (int)(shape.r / 5.4f));
-                    lv_obj_align(eye, LV_ALIGN_CENTER, S(side * 16), 0);
+                    lv_obj_align(eye, LV_ALIGN_CENTER, side * 16, 0);
                     if (i == EYES_PUPIL) lv_obj_center(box(eye, 0, 0, 11, 11, GROUND, LV_RADIUS_CIRCLE));
                 }
                 continue;
@@ -1105,14 +1100,11 @@ static void build_overlays() {
     toast_message = label(toast, 20, 60, 400, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "");
     for (lv_obj_t *l : {toast_title, toast_message}) {
         lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
-        lv_obj_set_height(l, S(26));
+        lv_obj_set_height(l, 26);
     }
     lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
 
     call_screen = box(top, 0, 0, 480, 320, GROUND, 0);
-    lv_obj_set_pos(call_screen, 0, -TOP);
-    lv_obj_set_size(call_screen, W, H);
-    lv_obj_set_style_pad_top(call_screen, TOP, 0);
     lv_obj_set_style_bg_image_src(call_screen, &backdrop, 0);
     lv_obj_add_flag(call_screen, LV_OBJ_FLAG_CLICKABLE);  // rien ne passe aux boutons de la page dessous
     caption(call_screen, 50, "APPEL");
@@ -1148,7 +1140,7 @@ static void update_overlays(uint32_t now) {
             set_text(toast_app, phone.app);
             set_text(toast_title, phone.title);
             set_text(toast_message, message ? phone.message : "");
-            lv_obj_set_height(toast, S(message ? 96 : 68));
+            lv_obj_set_height(toast, message ? 96 : 68);
             toast_until = now + TOAST_MS;
             react(MOOD_SURPRISED, 900);
         }
@@ -1197,7 +1189,7 @@ static void layout_dots() {
     for (int p = 0; p < PAGE_COUNT; p++) count += page_enabled(p);
     for (int p = 0; p < PAGE_COUNT; p++) {
         lv_obj_set_flag(dots[p], LV_OBJ_FLAG_HIDDEN, !page_enabled(p));
-        if (page_enabled(p)) lv_obj_set_y(dots[p], S(156 - (count - 1) * 10 + i++ * 20));
+        if (page_enabled(p)) lv_obj_set_y(dots[p], 156 - (count - 1) * 10 + i++ * 20);
     }
 }
 
@@ -1258,14 +1250,12 @@ static void ui_common_begin() {
     painted_init(backdrop, 0, 0, W, H);
     build_halo();
     apply_accent();
-    lv_obj_set_style_pad_top(lv_layer_top(), TOP, 0);
 }
 
 static lv_obj_t *new_page() {
     lv_obj_t *p = lv_obj_create(nullptr);
     lv_obj_set_style_bg_opa(p, LV_OPA_TRANSP, 0);  // l'image couvre tout : inutile de peindre une couleur dessous
     lv_obj_set_style_bg_image_src(p, &backdrop, 0);
-    lv_obj_set_style_pad_top(p, TOP, 0);
     lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
     return p;
 }
@@ -1308,8 +1298,8 @@ static void tick_session(lv_timer_t *) {
     set_text(net_detail, s.detail);
     int x = qr ? 214 : 40, w = qr ? 240 : 400;  // le texte laisse la place au QR code
     for (lv_obj_t *l : {net_title, net_line, net_detail}) {
-        lv_obj_set_x(l, S(x));
-        lv_obj_set_width(l, S(w));
+        lv_obj_set_x(l, x);
+        lv_obj_set_width(l, w);
         lv_obj_set_style_text_align(l, qr ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER, 0);
     }
     lv_obj_set_flag(net_qr, LV_OBJ_FLAG_HIDDEN, !qr);
@@ -1318,24 +1308,25 @@ static void tick_session(lv_timer_t *) {
         lv_qrcode_update(net_qr, s.qr, strlen(s.qr));
     }
     lv_obj_set_flag(net_bar, LV_OBJ_FLAG_HIDDEN, s.progress < 0);
-    lv_obj_set_width(net_bar, S(8 + (int)(392 * LV_CLAMP(0.0f, s.progress, 1.0f))));
+    lv_obj_set_width(net_bar, 8 + (int)(392 * LV_CLAMP(0.0f, s.progress, 1.0f)));
 }
 
 void ui_session_begin() {
     ui_common_begin();
-    brightness_show(setting(SET_DAY));
+    clock_known = clock_now(&clock_time);  // l'heure survit au redémarrage
+    update_brightness();
     lv_obj_t *p = new_page();
     net_title = label(p, 40, 48, 400, LV_TEXT_ALIGN_CENTER, &font_18, INK3, "");
     net_line = label(p, 40, 76, 400, LV_TEXT_ALIGN_CENTER, &font_32, INK, "");
     lv_label_set_long_mode(net_line, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     net_detail = label(p, 40, 128, 400, LV_TEXT_ALIGN_CENTER, &font_18, INK2, "");
     net_qr = lv_qrcode_create(p);
-    lv_qrcode_set_size(net_qr, S(150));
+    lv_qrcode_set_size(net_qr, 150);
     lv_qrcode_set_dark_color(net_qr, GROUND);
     lv_qrcode_set_light_color(net_qr, INK);
-    lv_obj_set_pos(net_qr, S(34), S(52));
+    lv_obj_set_pos(net_qr, 34, 52);
     lv_obj_set_style_border_color(net_qr, INK, 0);  // marge claire, nécessaire à l'appareil photo
-    lv_obj_set_style_border_width(net_qr, S(8), 0);
+    lv_obj_set_style_border_width(net_qr, 8, 0);
     net_bar = accent_box(p, 40, 206, 8, 10, 5);
     lv_obj_t *quit = pill(p, 150, 236, 180, 60);
     make_button(quit, on_net, LV_EVENT_CLICKED, NET_NONE);
