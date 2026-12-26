@@ -221,7 +221,7 @@ static void update_task(void *) {
         if (!error.length()) error = install(version);
         if (error.length()) show("Échec", "La version actuelle est gardée", error);
         else {
-            show("Terminé", "Version " + version, "Après le redémarrage, touche l'écran pour la garder");
+            show("Terminé", "Version " + version, "Après le redémarrage, confirme-la sur l'écran");
             delay(5000);
             net_restart(NET_NONE);
         }

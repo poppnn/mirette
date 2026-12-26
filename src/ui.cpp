@@ -184,7 +184,7 @@ static lv_obj_t *box(lv_obj_t *parent, int x, int y, int w, int h, lv_color_t co
     lv_obj_t *o = lv_obj_create(parent);
     lv_obj_remove_style_all(o);
     lv_obj_set_pos(o, x, y);
-    lv_obj_set_size(o, w, LV_MAX(1, h));
+    lv_obj_set_size(o, w, h);
     lv_obj_set_style_bg_color(o, color, 0);
     lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
     lv_obj_set_style_radius(o, radius, 0);
@@ -286,7 +286,7 @@ static void FAST paint_ring(const Painted &image, int y, int x1, int x2, uint16_
 }
 
 static void ring_begin(Ring &r, lv_obj_t *parent, int cx, int cy, int size, int width, float start, float sweep) {
-    int x = (cx - size / 2), y = (cy - size / 2);
+    int x = cx - size / 2, y = cy - size / 2;
     painted_init(r.image, x, y, size, size);
     r.image.paint = paint_ring;
     r.width = width;
@@ -587,7 +587,7 @@ static void build_sprite(int outfit) {
         sprite.last[y] = -1;
         for (int x = 0; x < SPRITE_W; x++) {
             uint32_t color = 0;
-            int cover = (int)(outfit_cover(outfit, x - SPRITE_X, y - SPRITE_Y, 1, &color) * 32);
+            int cover = (int)(outfit_cover(outfit, x - SPRITE_X, y - SPRITE_Y, &color) * 32);
             sprite.cover[y * SPRITE_W + x] = cover;
             if (!cover) continue;
             sprite.color[y * SPRITE_W + x] = color == OUTFIT_ACCENT ? accent_color : pack(lv_color_hex(color));
@@ -1085,6 +1085,26 @@ static void on_answer(lv_event_t *e) {
     lv_obj_add_flag(call_screen, LV_OBJ_FLAG_HIDDEN);
 }
 
+// Appui long, et en bas de l'écran : tapoter un écran noir ne doit pas confirmer une version qui n'affiche rien.
+static void on_keep(lv_event_t *e) {
+    version_keep();
+    lv_obj_delete_async((lv_obj_t *)lv_event_get_user_data(e));
+}
+
+static void build_keep_screen() {
+    lv_obj_t *screen = box(lv_layer_top(), 0, 0, 480, 320, GROUND, 0);
+    lv_obj_set_style_bg_image_src(screen, &backdrop, 0);
+    lv_obj_add_flag(screen, LV_OBJ_FLAG_CLICKABLE);
+    caption(screen, 44, "MISE À JOUR");
+    label(screen, 40, 70, 400, LV_TEXT_ALIGN_CENTER, &font_32, INK, "Version " FW_VERSION);
+    label(screen, 40, 126, 400, LV_TEXT_ALIGN_CENTER, &font_18, INK2, "Un souci ? Coupe l'alimentation et rallume :\nl'ancienne version reviendra.");
+    lv_obj_t *keep = accent_box(screen, 90, 226, 300, 70, 35);
+    lv_obj_add_flag(keep, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_opa(keep, LV_OPA_60, LV_STATE_PRESSED);
+    lv_obj_add_event_cb(keep, on_keep, LV_EVENT_LONG_PRESSED, screen);
+    lv_obj_center(label(keep, 0, 0, 290, LV_TEXT_ALIGN_CENTER, &font_18, GROUND, "Garder cette version\nappui long"));
+}
+
 static void build_overlays() {
     lv_obj_t *top = lv_layer_top();
     clock_label = label(top, 24, 14, 80, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "");
@@ -1103,6 +1123,8 @@ static void build_overlays() {
         lv_obj_set_height(l, 26);
     }
     lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
+
+    if (version_pending()) build_keep_screen();  // sous l'écran d'appel : un appel passe devant
 
     call_screen = box(top, 0, 0, 480, 320, GROUND, 0);
     lv_obj_set_style_bg_image_src(call_screen, &backdrop, 0);
@@ -1134,10 +1156,14 @@ static void update_overlays(uint32_t now) {
     was_ringing = ringing;
 
     if (phone.notif_id != seen_notif) {
+        static uint32_t others = 0;  // arrivées pendant que la notification est à l'écran
+        others = (now < toast_until ? others + 1 : 0) + phone.notif_id - seen_notif - 1;
         seen_notif = phone.notif_id;
         if (setting(SET_NOTIFS)) {
             bool message = setting(SET_NOTIFS) == 2 && phone.message[0];
-            set_text(toast_app, phone.app);
+            char app[72];
+            snprintf(app, sizeof(app), others > 1 ? "%s   + %u autres" : others ? "%s   + %u autre" : "%s", phone.app, (unsigned)others);
+            set_text(toast_app, app);
             set_text(toast_title, phone.title);
             set_text(toast_message, message ? phone.message : "");
             lv_obj_set_height(toast, message ? 96 : 68);

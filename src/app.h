@@ -52,6 +52,8 @@ struct NetStatus {
 };
 void net_restart(NetMode mode);
 NetStatus net_status();
+bool version_pending();  // reçue sans fil, pas encore confirmée
+void version_keep();
 
 struct SystemInfo {
     uint32_t free_ram;

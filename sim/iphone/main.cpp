@@ -80,6 +80,24 @@ int main() {
     ancs_poll();
     assert(iphone.service.control.written.empty());
 
+    // Un deuxième appel qui raccroche rend la place au premier.
+    answer_title(10, "Dix");
+    announce(ADDED, CALL, 20);
+    answer_title(20, "Papa");
+    announce(ADDED, CALL, 21);
+    answer_title(21, "Pub");
+    assert(!strcmp(phone_get().caller, "Pub"));
+    announce(REMOVED, CALL, 21);
+    assert(phone_get().call && !strcmp(phone_get().caller, "Papa"));
+    announce(ADDED, CALL, 22);
+    phone_answer(false);  // refuser vise l'appel affiché, le 22
+    ancs_poll();
+    const std::vector<uint8_t> refuse = {2, 22, 0, 0, 0, 1};
+    assert(iphone.service.control.written == refuse);
+    assert(phone_get().call && !strcmp(phone_get().caller, "Papa"));
+    announce(REMOVED, CALL, 20);
+    assert(!phone_get().call);
+
     puts("OK");
     return 0;
 }

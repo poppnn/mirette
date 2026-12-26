@@ -31,7 +31,10 @@ static enum { IDLE, WAIT_NOTIF, WAIT_APP } waiting = IDLE;
 struct Ask { uint32_t uid; bool call; };
 static std::deque<Ask> asks;  // demandes en attente, les appels d'abord
 static Ask asked;
-static uint32_t asked_at, call_uid;
+static uint32_t asked_at;
+
+struct Call { uint32_t uid; std::string name; };
+static std::vector<Call> calls;  // qui sonnent en ce moment, le plus récent à la fin
 static int asked_count;
 static std::string reply[4];
 static volatile int answer = -1;  // 0 refuser, 1 répondre
@@ -47,14 +50,28 @@ static void on_data(NimBLERemoteCharacteristic *, uint8_t *d, size_t len, bool) 
     if (received.size() + len < 1024) received.insert(received.end(), d, d + len);
 }
 
+static void copy_text(char *to, size_t size, const std::string &from) { snprintf(to, size, "%s", from.c_str()); }
+
+static void publish_call() {
+    std::lock_guard<std::mutex> lock(phone_mutex);
+    phone.call = !calls.empty();
+    if (phone.call) copy_text(phone.caller, sizeof(phone.caller), calls.back().name);
+}
+
+static void end_call(uint32_t uid) {
+    for (size_t i = calls.size(); i-- > 0;)
+        if (calls[i].uid == uid) calls.erase(calls.begin() + i);
+    publish_call();
+}
+
 void ancs_reset() {
     control = nullptr;
     waiting = IDLE;
     answer = -1;
     asks.clear();
     if (events) xQueueReset(events);
-    std::lock_guard<std::mutex> lock(phone_mutex);
-    phone.call = false;
+    calls.clear();
+    publish_call();
 }
 
 bool ancs_ready() { return control != nullptr; }
@@ -92,8 +109,6 @@ static void ask_next() {
     if (ask(r)) waiting = WAIT_NOTIF;
 }
 
-static void copy_text(char *to, size_t size, const std::string &from) { snprintf(to, size, "%s", from.c_str()); }
-
 static void publish_notif() {
     const std::string &id = reply[ATTR_APP];
     auto known = app_names.find(id);
@@ -115,9 +130,9 @@ static void read_reply() {
         if (!ancs_attributes(&r[5], r.size() - 5, asked_count, reply)) return;
         waiting = IDLE;
         if (asked.call) {
-            std::lock_guard<std::mutex> lock(phone_mutex);
-            if (!reply[ATTR_TITLE].empty()) copy_text(phone.caller, sizeof(phone.caller), reply[ATTR_TITLE]);
-            return;
+            for (Call &call : calls)
+                if (call.uid == asked.uid && !reply[ATTR_TITLE].empty()) call.name = reply[ATTR_TITLE];
+            return publish_call();
         }
         if (app_names.count(reply[ATTR_APP]) || app_names.size() >= 24) return publish_notif();
         std::vector<uint8_t> request = {GET_APP};
@@ -139,9 +154,14 @@ static void read_reply() {
 void ancs_poll() {
     if (!control) return;
     if (answer >= 0) {
-        uint8_t request[] = {DO_ACTION, (uint8_t)call_uid, (uint8_t)(call_uid >> 8), (uint8_t)(call_uid >> 16), (uint8_t)(call_uid >> 24), (uint8_t)(answer ? 0 : 1)};
+        bool accept = answer;
         answer = -1;
-        control->writeValue(request, sizeof(request), true);
+        if (!calls.empty()) {
+            uint32_t uid = calls.back().uid;
+            uint8_t request[] = {DO_ACTION, (uint8_t)uid, (uint8_t)(uid >> 8), (uint8_t)(uid >> 16), (uint8_t)(uid >> 24), (uint8_t)(accept ? 0 : 1)};
+            control->writeValue(request, sizeof(request), true);
+            end_call(uid);
+        }
     }
     if (waiting != IDLE) {
         read_reply();
@@ -153,17 +173,14 @@ void ancs_poll() {
         if (e.id == EVENT_REMOVED) {
             for (size_t i = asks.size(); i-- > 0;)
                 if (asks[i].uid == e.uid) asks.erase(asks.begin() + i);
-            std::lock_guard<std::mutex> lock(phone_mutex);
-            if (e.uid == call_uid) phone.call = false;  // décroché, refusé ou raccroché
+            end_call(e.uid);  // décroché, refusé ou raccroché : un autre appel peut encore sonner
         }
         if (e.id != EVENT_ADDED || e.flags & FLAG_OLD) continue;
         if (e.category == CATEGORY_CALL) {
             if (!setting(SET_CALLS)) continue;
-            call_uid = e.uid;
+            calls.push_back({e.uid, "Appel entrant"});
             asks.push_front({e.uid, true});
-            std::lock_guard<std::mutex> lock(phone_mutex);
-            phone.call = true;
-            strcpy(phone.caller, "Appel entrant");
+            publish_call();
         } else if (setting(SET_NOTIFS) && !(e.flags & FLAG_SILENT) && asks.size() < 8) {
             asks.push_back({e.uid, false});
         }

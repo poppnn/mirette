@@ -21,7 +21,7 @@ Les pages tournent en boucle par glissement vertical. Spectre, Décibels, Compag
 
 L'heure, les appels et les notifications viennent de l'iPhone et s'affichent par-dessus toutes les pages.
 
-La page web et la mise à jour redémarrent l'écran sans Bluetooth, le temps de la session. L'écran crée alors le Wi-Fi « Mirette », avec un mot de passe tiré au sort. La mise à jour passe par le partage de connexion de l'iPhone et vérifie le certificat de GitHub (`src/ota_roots.h`). La nouvelle version n'est gardée qu'au premier toucher de l'écran, sinon la précédente revient au démarrage suivant.
+La page web et la mise à jour redémarrent l'écran sans Bluetooth, le temps de la session. L'écran crée alors le Wi-Fi « Mirette », avec un mot de passe tiré au sort. La mise à jour passe par le partage de connexion de l'iPhone et vérifie le certificat de GitHub (`src/ota_roots.h`). La nouvelle version doit être confirmée sur l'écran, sinon la précédente revient au démarrage suivant.
 
 ## Micro (option)
 

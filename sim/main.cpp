@@ -44,6 +44,9 @@ void led_enable(bool on) { leds = on ? LED_CONNECTED : LED_OFF; }
 LedStatus led_status() { return leds; }
 void net_restart(NetMode mode) { net_mode = mode; }
 NetStatus net_status() { return net; }
+static bool pending = false;
+bool version_pending() { return pending; }
+void version_keep() { pending = false; }
 static int shown = 0;
 void brightness_show(int p) { shown = p; }
 int pref_get(const char *k, int d) { return prefs.count(k) ? prefs[k] : d; }
@@ -340,8 +343,19 @@ int main(int argc, char **argv) {
         film(atoi(argv[2]), atoi(argv[3]));
         return 0;
     }
+    pending = true;
     ui_begin();
     run(300);
+    capture("0_garder");
+    for (int y = 40; y < 320; y += 40) drag(240, y, 240, y);  // tapoter partout ne confirme rien
+    drag(240, 280, 240, 100);
+    assert(pending && ui_page() == 0);
+    finger.point = {240, 260};
+    finger.state = LV_INDEV_STATE_PRESSED;
+    run(700);
+    finger.state = LV_INDEV_STATE_RELEASED;
+    run(300);
+    assert(!pending);
     capture("1_attente");
 
     media.connected = true;
@@ -505,10 +519,15 @@ int main(int argc, char **argv) {
     phone = {false, "", 1, "Messages", "Camille", "On mange où ce soir ?"};
     run(300);
     capture("9_notification");
+    phone.notif_id = 2;
+    run(300);
+    phone.notif_id = 4;  // deux arrivées entre deux lectures
+    run(300);
+    capture("9_notification_autres");
     run(6500);
     prefs["notifs"] = 2;
     settings_load();
-    phone.notif_id = 2;
+    phone.notif_id = 5;
     run(300);
     capture("9_notification_texte");
     tap(240, 40);  // un toucher la ferme

@@ -18,15 +18,16 @@ SystemInfo system_info() {
     return {ESP.getFreeHeap(), ESP.getFreePsram(), temperatureRead(), millis() / 1000, getCpuFrequencyMhz()};
 }
 
-// Une version reçue sans fil n'est gardée qu'au premier toucher. Si elle plante ou laisse l'écran noir, la puce
-// reprend la précédente au démarrage suivant.
+// Une version reçue sans fil doit être confirmée sur l'écran. Si elle plante ou n'affiche rien, personne ne peut le
+// faire, et la puce reprend la précédente au démarrage suivant.
 extern "C" bool verifyRollbackLater() { return true; }
 
-static void keep_version() {
-    static bool kept = false;
-    if (!kept) esp_ota_mark_app_valid_cancel_rollback();
-    kept = true;
+bool version_pending() {
+    esp_ota_img_states_t state;
+    return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY;
 }
+
+void version_keep() { esp_ota_mark_app_valid_cancel_rollback(); }
 
 static void halt(const char *message) {
     for (;; delay(1000)) Serial.println(message);
@@ -63,7 +64,6 @@ void setup() {
         out->point.x = x;
         out->point.y = y;
         out->state = LV_INDEV_STATE_PRESSED;
-        keep_version();
     });
 
     settings_load();
