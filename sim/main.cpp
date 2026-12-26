@@ -8,6 +8,7 @@
 #include <string>
 #include "../src/ams_protocol.h"
 #include "../src/audio.h"
+#include "../src/dns.h"
 #include "../src/eyes.h"
 #include "../src/govee.h"
 #include "../src/outfits.h"
@@ -191,6 +192,22 @@ static void test_rules() {
     assert(json.find("\\\"de\\\"") != std::string::npos && json.back() == '}');
 }
 
+static void test_dns() {
+    const uint8_t ip[4] = {192, 168, 4, 1};
+    uint8_t out[DNS_MAX];
+    // « captive.apple.com », type à la fin, puis l'option EDNS que les téléphones ajoutent
+    std::string name("\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x01\x07" "captive\x05" "apple\x03" "com\x00", 31), edns("\x00\x00\x29\x10\x00\x00\x00\x00\x00\x00\x00", 11);
+    auto ask = [&](const std::string &q) { return dns_reply((const uint8_t *)q.data(), q.size(), ip, out); };
+    std::string ipv4 = name + std::string("\0\x01\0\x01", 4), ipv6 = name + std::string("\0\x1C\0\x01", 4), https = name + std::string("\0\x41\0\x01", 4);
+    assert(ask(ipv4 + edns) == ipv4.size() + 16 && out[0] == 0x12 && out[7] == 1 && out[11] == 0 && !(out[3] & 15));
+    assert(!memcmp(out + ipv4.size() + 12, ip, 4));
+    assert(ask(ipv6) == ipv6.size() && out[7] == 0 && !(out[3] & 15));  // « rien de ce type », pas une erreur
+    assert(ask(https + edns) == https.size() && out[7] == 0);
+    for (size_t n = 0; n < ipv4.size(); n++) assert(ask(ipv4.substr(0, n)) == 0);  // coupée n'importe où
+    std::string endless = name.substr(0, 12) + std::string(400, '\x3F');
+    assert(ask(endless) == 0);
+}
+
 static void test_audio() {
     static AudioAnalyzer a;
     static int32_t block[AUDIO_BLOCK] = {};
@@ -298,6 +315,7 @@ int main(int argc, char **argv) {
     settings_load();
     test_protocol();
     test_audio();
+    test_dns();
     test_rules();
     settings_load();
     media = EMPTY;
@@ -325,9 +343,12 @@ int main(int argc, char **argv) {
 
     if (argc == 2) {  // écran de la page web, écrit aussi la page pour l'ouvrir dans un navigateur
         ui_session_begin();
-        net = {"Page de réglages", "Wi-Fi Mirette", "Mot de passe 48151623\nPuis ouvre 192.168.4.1", "WIFI:T:WPA;S:Mirette;P:48151623;;", -1};
+        net = {"Page de réglages", "Wi-Fi Mirette", "Mot de passe 48151623\nScanne pour te connecter", "WIFI:T:WPA;S:Mirette;P:48151623;;", -1};
         run(300);
         capture("7_page_web");
+        net = {"Page de réglages", "Connecté", "La page s'ouvre toute seule.\nSinon, scanne ce code.", "http://192.168.4.1/", -1};
+        run(300);
+        capture("7_page_web_connecte");
         net = {"Téléchargement", "Version 0.2.0", "Ne coupe pas l'alimentation", "", 0.62f};
         run(300);
         capture("7_mise_a_jour");

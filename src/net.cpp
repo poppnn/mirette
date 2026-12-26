@@ -1,16 +1,17 @@
 // Session Wi-Fi, après un redémarrage sans Bluetooth : page web de réglages, ou mise à jour depuis GitHub Pages.
 // Tout tourne dans une tâche, l'écran affiche net_status(). On en sort toujours par un redémarrage.
 #include <Arduino.h>
-#include <DNSServer.h>
 #include <HTTPClient.h>
 #include <Preferences.h>
 #include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
+#include <WiFiUdp.h>
 #include <esp_ota_ops.h>
 #include <mutex>
 #include "app.h"
+#include "dns.h"
 #include "net.h"
 #include "ota_roots.h"
 #include "webui.h"
@@ -45,6 +46,18 @@ void net_restart(NetMode mode) {
 
 // ---------- Page web ----------
 
+static void answer_dns(WiFiUDP &dns) {
+    static uint8_t query[DNS_MAX], reply[DNS_MAX];
+    const uint8_t ip[4] = {192, 168, 4, 1};
+    if (!dns.parsePacket()) return;
+    int size = dns.read(query, sizeof(query));
+    size_t n = size > 0 ? dns_reply(query, size, ip, reply) : 0;
+    if (!n) return;
+    dns.beginPacket(dns.remoteIP(), dns.remotePort());
+    dns.write(reply, n);
+    dns.endPacket();
+}
+
 static void web_task(void *) {
     WiFi.persistent(false);
     WiFi.mode(WIFI_AP);
@@ -57,9 +70,9 @@ static void web_task(void *) {
         vTaskDelete(nullptr);
     }
     static WebServer server(80);
-    static DNSServer dns;
+    static WiFiUDP dns;
     static uint32_t last_request;
-    dns.start(53, "*", WiFi.softAPIP());  // toute adresse mène ici : le téléphone ouvre la page tout seul
+    dns.begin(53);
 
     server.on("/", HTTP_GET, [] {
         last_request = millis();
@@ -99,16 +112,22 @@ static void web_task(void *) {
         delay(300);
         net_restart(NET_UPDATE);
     });
+    // Le téléphone teste internet avec une adresse à lui : renvoyé ici, il comprend qu'il y a une page à ouvrir.
     server.onNotFound([] {
+        server.sendHeader("Cache-Control", "no-store");
         server.sendHeader("Location", "http://192.168.4.1/");
         server.send(302, "text/plain", "");
     });
     server.begin();
-    show("Page de réglages", "Wi-Fi Mirette", String("Mot de passe ") + password + "\nPuis ouvre 192.168.4.1", -1,
-         String("WIFI:T:WPA;S:Mirette;P:") + password + ";;");
     last_request = millis();
-    for (;; delay(2)) {
-        dns.processNextRequest();
+    for (int shown = -1;; delay(2)) {
+        int joined = WiFi.softAPgetStationNum() > 0;
+        if (joined != shown) {  // le QR code suit : d'abord le Wi-Fi, puis la page si elle ne s'est pas ouverte
+            shown = joined;
+            if (joined) show("Page de réglages", "Connecté", "La page s'ouvre toute seule.\nSinon, scanne ce code.", -1, "http://192.168.4.1/");
+            else show("Page de réglages", "Wi-Fi Mirette", String("Mot de passe ") + password + "\nScanne pour te connecter", -1, String("WIFI:T:WPA;S:Mirette;P:") + password + ";;");
+        }
+        answer_dns(dns);
         server.handleClient();
         if (millis() - last_request > WEB_IDLE_MS) net_restart(NET_NONE);
     }
