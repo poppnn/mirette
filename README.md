@@ -5,7 +5,7 @@ Tableau de bord de voiture avec des yeux, pour deux écrans tactiles :
 - **JC3248W535** : 3,5 pouces, ESP32-S3, 480×320, capacitif (`env:ecran`)
 - **CYD ESP32-2432S028** : 2,8 pouces, ESP32, 320×240, résistif (`env:cyd`). Couleurs en négatif : appuyer une fois sur BOOT.
 
-**Installer depuis le navigateur** (Chrome ou Edge) : https://poppnn.github.io/car-dashboard-s3/
+**Installer depuis le navigateur** (Chrome ou Edge) : https://poppnn.github.io/mirette/
 
 ![Page musique](docs/img/1_musique.png)
 
