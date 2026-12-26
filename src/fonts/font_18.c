@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 18 px
  * Bpp: 4
- * Opts: --no-compress --bpp 4 --format lvgl --lv-include lvgl.h --size 18 --font Manrope_600SemiBold.ttf -r 0x20-0x17F,0x370-0x3FF,0x400-0x45F,0x2010-0x2026,0x20AC,0x2122 --lv-fallback font_ja_18 -o src/fonts/480/font_18.c
+ * Opts: --no-compress --bpp 4 --format lvgl --lv-include lvgl.h --size 18 --font Manrope_600SemiBold.ttf -r 0x20-0x17F,0x370-0x3FF,0x400-0x45F,0x2010-0x2026,0x20AC,0x2122 --lv-fallback font_ja_18 -o src/fonts/font_18.c
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE

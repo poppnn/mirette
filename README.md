@@ -1,44 +1,46 @@
 # Mirette
 
-Tableau de bord de voiture avec des yeux, pour deux écrans tactiles :
-
-- **JC3248W535** : 3,5 pouces, ESP32-S3, 480×320, capacitif (`env:ecran`)
-- **CYD ESP32-2432S028** : 2,8 pouces, ESP32, 320×240, résistif (`env:cyd`). Couleurs en négatif : appuyer une fois sur BOOT.
+Tableau de bord de voiture avec des yeux, pour l'écran tactile JC3248W535 (3,5 pouces, ESP32-S3, 480×320).
 
 **Installer depuis le navigateur** (Chrome ou Edge) : https://poppnn.github.io/mirette/
 
 ![Page musique](docs/img/1_musique.png)
 
-Six pages en boucle, par glissement vertical :
+Les pages tournent en boucle par glissement vertical. Spectre, Décibels, Compagnon et LED peuvent être masquées.
 
-1. **Musique** : titre, artiste, pause, piste, volume. Télécommande l'iPhone en Bluetooth LE (Apple Media Service), le son ne passe pas par l'écran.
+1. **Musique** : titre, artiste, progression, pause, piste, volume. Télécommande l'iPhone en Bluetooth LE, le son ne passe pas par l'écran.
 2. **Spectre** : 20 bandes en direct du micro, ou une animation simulée sans micro.
 3. **Décibels** : niveau et maximum, avec un micro.
-4. **Compagnon** : deux yeux, trois styles. Content quand on le touche, boude si on insiste, danse avec la musique, s'endort au calme, sursaute à un bruit soudain (avec un micro). L'intérieur des yeux s'anime : reflets, barres de son, ondes, cœurs, spirales.
+4. **Compagnon** : deux yeux animés, qui dansent, boudent, bâillent et portent des tenues. Le lien grandit avec la musique et les caresses, et se garde d'un trajet à l'autre.
 
    ![Compagnon](docs/img/compagnon.gif)
 
-5. **Réglages** : couleur (les 6 accents du M5Dial Music), style des yeux, luminosité, micro.
-6. **Système** : état de l'iPhone, température, mémoire, version, oubli de l'iPhone (à oublier aussi dans les réglages Bluetooth de l'iPhone).
+5. **LED** : barre Govee H7090 (option). Reliée seulement quand la page est ouverte.
+6. **Réglages** : style, écran, iPhone, options. Tous les réglages sont dans la table `SETTINGS` (`src/settings.h`), qui construit aussi la page web.
+7. **Système** : infos, page web, mise à jour sans fil, oubli de l'iPhone (à oublier aussi dans ses réglages Bluetooth).
+
+L'heure, les appels et les notifications viennent de l'iPhone et s'affichent par-dessus toutes les pages.
+
+La page web et la mise à jour redémarrent l'écran sans Bluetooth, le temps de la session. L'écran crée alors le Wi-Fi « Mirette », avec un mot de passe tiré au sort. La mise à jour passe par le partage de connexion de l'iPhone et vérifie le certificat de GitHub (`src/ota_roots.h`).
 
 ## Micro (option)
 
 Sans micro, l'écran ne connaît que le titre et la lecture : l'iPhone n'envoie pas le son en Bluetooth LE. Avec un INMP441, tout suit le vrai son. L'activer dans Réglages > Micro.
 
-| INMP441 | CYD | JC3248W535 |
-|---|---|---|
-| SCK | GPIO 22 | GPIO 15 |
-| WS | GPIO 27 | GPIO 16 |
-| SD | GPIO 35 | GPIO 7 |
-| L/R, GND | GND | GND |
-| VDD | 3,3 V | 3,3 V |
+| INMP441 | JC3248W535 |
+|---|---|
+| SCK | GPIO 15 |
+| WS | GPIO 16 |
+| SD | GPIO 7 |
+| L/R, GND | GND |
+| VDD | 3,3 V |
 
 ## Développer
 
 | Commande | Effet |
 |---|---|
-| `pio run -e ecran -t upload` ou `-e cyd` | compile et flashe l'écran |
-| `pio run -e sim` puis `.pio/build/sim/program` | teste l'interface sur PC et écrit des captures dans `sim/out/` (dossier à créer) ; `sim_cyd` et `sim/out_cyd/` pour le CYD |
+| `pio run -t upload` | compile et flashe l'écran |
+| `pio run -e sim` puis `.pio/build/sim/program` | teste l'interface sur PC et écrit des captures dans `sim/out/` (dossier à créer) |
 
 Chaque push sur `main` lance les tests, compile et publie le web flasher.
 

@@ -4,6 +4,7 @@
 #include <lvgl.h>
 #include "app.h"
 #include "board.h"
+#include "net.h"
 
 static const int BACKLIGHT_CHANNEL = 0;
 static Preferences prefs;
@@ -13,12 +14,7 @@ int pref_get(const char *key, int fallback) { return prefs.getInt(key, fallback)
 void pref_set(const char *key, int value) { prefs.putInt(key, value); }
 
 SystemInfo system_info() {
-#if CONFIG_IDF_TARGET_ESP32
-    float temp = NAN;  // le capteur de l'ESP32 classique n'est pas étalonné, il affiche souvent 53 °C en permanence
-#else
-    float temp = temperatureRead();
-#endif
-    return {ESP.getFreeHeap(), ESP.getFreePsram(), temp, millis() / 1000};
+    return {ESP.getFreeHeap(), ESP.getFreePsram(), temperatureRead(), millis() / 1000};
 }
 
 static void halt(const char *message) {
@@ -56,6 +52,14 @@ void setup() {
         out->state = LV_INDEV_STATE_PRESSED;
     });
 
+    settings_load();
+    NetMode session = (NetMode)pref_get("session", NET_NONE);
+    if (session != NET_NONE) {
+        pref_set("session", NET_NONE);  // une seule fois : le prochain démarrage est normal
+        ui_session_begin();
+        net_begin(session);
+        return;
+    }
     media_begin();
     ui_begin();
     Serial.printf("Pret, RAM libre %u, plus grand bloc %u\n", ESP.getFreeHeap(), ESP.getMaxAllocHeap());
@@ -63,6 +67,5 @@ void setup() {
 
 void loop() {
     lv_timer_handler();
-    board_loop();
     delay(2);
 }

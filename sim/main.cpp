@@ -9,6 +9,10 @@
 #include "../src/ams_protocol.h"
 #include "../src/audio.h"
 #include "../src/eyes.h"
+#include "../src/govee.h"
+#include "../src/outfits.h"
+#include "../src/phone_protocol.h"
+#include "../src/webui.h"
 
 static const MediaState EMPTY = {false, false, 0, 0, 0, 0, -1, "", ""};
 static MediaState media = EMPTY;
@@ -22,12 +26,30 @@ void media_command(MediaCommand c) { last_command = c; }
 void media_set_volume(float v) { media.volume = v; }
 void media_forget() { forgotten++; }
 SystemInfo system_info() { return {182 * 1024, 7600 * 1024, 47, 5025}; }
+static PhoneState phone = {};
+static int answered = -1, net_mode = -1;
+static ClockTime clock_value = {};
+static LedStatus leds = LED_OFF;
+static NetStatus net = {};
+PhoneState phone_get() { return phone; }
+void phone_answer(bool accept) {
+    answered = accept;
+    phone.call = false;
+}
+bool clock_now(ClockTime *t) {
+    *t = clock_value;
+    return t->year != 0;
+}
+void led_page(bool open) { leds = open ? LED_CONNECTED : LED_OFF; }
+LedStatus led_status() { return leds; }
+void net_restart(NetMode mode) { net_mode = mode; }
+NetStatus net_status() { return net; }
 static int shown = 0;
 void brightness_show(int p) { shown = p; }
 int pref_get(const char *k, int d) { return prefs.count(k) ? prefs[k] : d; }
 void pref_set(const char *k, int v) { prefs[k] = v; }
 
-static const char *const OUT = UI_WIDTH == 480 ? "sim/out/" : "sim/out_cyd/";
+static const char *const OUT = "sim/out/";
 LV_FONT_DECLARE(font_18)
 LV_FONT_DECLARE(font_32)
 static uint32_t now_ms = 0;
@@ -102,6 +124,63 @@ static void notify(uint8_t entity, uint8_t attribute, const char *text) {
     size_t n = strlen(text);
     memcpy(d + 3, text, n);
     ams_apply(media, d, n + 3, now_ms);
+}
+
+static void test_rules() {
+    assert(night_hour(23, 21, 7) && night_hour(3, 21, 7) && !night_hour(7, 21, 7) && !night_hour(12, 21, 7));
+    assert(night_hour(2, 0, 6) && !night_hour(6, 0, 6) && !night_hour(5, 8, 8));
+
+    assert(day_number({2026, 1, 1}) - day_number({2025, 12, 31}) == 1 && day_number({2028, 3, 1}) - day_number({2028, 2, 28}) == 2);
+    Bond b;
+    b.see(1000);
+    b.see(1002);
+    assert(b.points == 200);
+    b.see(1006);
+    assert(b.points == 180);
+    b.see(3000);
+    assert(b.points == 0 && b.level() == 0);
+    b.add(5000);
+    assert(b.points == 1000 && b.level() == 3);
+
+    assert(season_outfit({2026, 12, 26}) == OUTFIT_HAT && season_outfit({2027, 1, 6}) == OUTFIT_HAT && season_outfit({2027, 1, 7}) == OUTFIT_NONE);
+    assert(season_outfit({2027, 7, 14}) == OUTFIT_GLASSES && season_outfit({2027, 10, 31}) == OUTFIT_EARS);
+
+    const uint8_t time[] = {0xEA, 0x07, 12, 26, 22, 5, 30, 6, 0, 0};
+    ClockTime t;
+    int second;
+    assert(cts_parse(time, sizeof(time), &t, &second) && t.year == 2026 && t.month == 12 && t.hour == 22 && second == 30);
+    assert(!cts_parse(time, 6, &t, &second));
+    const uint8_t bad[] = {0xEA, 0x07, 13, 26, 22, 5, 30};
+    assert(!cts_parse(bad, sizeof(bad), &t, &second));
+
+    const uint8_t attributes[] = {0, 3, 0, 'a', 'b', 'c', 1, 3, 0, 'h', '\n', 'i'};
+    std::string text[4];
+    assert(ancs_attributes(attributes, sizeof(attributes), 2, text) && text[0] == "abc" && text[1] == "h i");
+    assert(!ancs_attributes(attributes, sizeof(attributes) - 1, 2, text));  // réponse coupée : on attend la suite
+
+    uint8_t frame[20];
+    const uint8_t on[] = {0x33, 0x01, 0x01};
+    govee_frame(frame, on, 3);
+    assert(frame[19] == (0x33 ^ 1 ^ 1) && frame[3] == 0);
+    assert(hue_color(0) == 0xFF0000 && hue_color(120) == 0x00FF00 && hue_color(240) == 0x0000FF && hue_color(60) == 0xFFFF00);
+    assert(led_bar_level(100) == 100 && led_bar_level(5) > 20);
+
+    int value = 7;
+    assert(config_number("3", SET_ACCENT, &value) && value == 3);
+    for (const char *wrong : {"6", "-1", "", "2x", "99999999999999"}) assert(!config_number(wrong, SET_ACCENT, &value) && value == 3);
+    assert(!setting_set(SET_DAY, 0) && setting(SET_DAY) == 80);
+    prefs["accent"] = 42;  // mémoire abîmée : valeur par défaut
+    settings_load();
+    assert(setting(SET_ACCENT) == 0);
+    prefs.clear();
+    for (const Setting &s : SETTINGS) {  // la clé tient en mémoire (15 caractères) et chaque choix a un nom
+        assert(strlen(s.key) <= 15 && s.fallback >= s.min && s.fallback <= s.max);
+        int names = 1;
+        for (const char *c = s.names; c && *c; c++) names += *c == '|';
+        assert(!s.names || names == s.max - s.min + 1);
+    }
+    std::string json = config_json("L'iPhone \"de\" test");
+    assert(json.find("\\\"de\\\"") != std::string::npos && json.back() == '}');
 }
 
 static void test_audio() {
@@ -182,7 +261,8 @@ static void film(int accent, int eyes) {
         finger.state = LV_INDEV_STATE_RELEASED;
         record(195, "tmp");
     };
-    prefs = {{"accent", accent}, {"yeux", eyes}};
+    prefs = {{"accent", accent}, {"yeux", eyes}, {"tenue", 0}};
+    settings_load();
     ui_begin();
     for (int i = 0; i < 3; i++) drag(240, 280, 240, 100);
     record(2600, "neutre");
@@ -207,8 +287,11 @@ static void film(int accent, int eyes) {
 }
 
 int main(int argc, char **argv) {
+    settings_load();
     test_protocol();
     test_audio();
+    test_rules();
+    settings_load();
     media = EMPTY;
 
     lv_init();
@@ -230,6 +313,22 @@ int main(int argc, char **argv) {
         out->state = finger.state;
     });
 
+    if (argc == 2) {  // écran de la page web, écrit aussi la page pour l'ouvrir dans un navigateur
+        ui_session_begin();
+        net = {"Page de réglages", "Wi-Fi Mirette", "Mot de passe 48151623\nPuis ouvre 192.168.4.1", "WIFI:T:WPA;S:Mirette;P:48151623;;", -1};
+        run(300);
+        capture("7_page_web");
+        net = {"Téléchargement", "Version 0.2.0", "Ne coupe pas l'alimentation", "", 0.62f};
+        run(300);
+        capture("7_mise_a_jour");
+        FILE *f = fopen((std::string(OUT) + "page.html").c_str(), "wb");
+        fputs(WEBUI_PAGE, f);
+        fclose(f);
+        f = fopen((std::string(OUT) + "config.json").c_str(), "wb");
+        fputs(config_json("iPhone de test").c_str(), f);
+        fclose(f);
+        return 0;
+    }
     if (argc == 4) {
         film(atoi(argv[2]), atoi(argv[3]));
         return 0;
@@ -272,7 +371,7 @@ int main(int argc, char **argv) {
     auto next = [] {
         int before = ui_page();
         drag(240, 280, 240, 100);
-        assert(ui_page() == (before + 1) % 6);
+        assert(ui_page() == before + 1 || (before == 3 && ui_page() == 5));
         run(1200);
     };
     next();
@@ -319,36 +418,130 @@ int main(int argc, char **argv) {
     capture("4_compagnon_dort");
 
     next();
+    assert(ui_page() == 5);
     capture("5_reglages");
-    assert(shown == 80);
-    drag(320, 195, 250, 195);
-    assert(prefs["lum"] < 60 && shown == prefs["lum"] && ui_page() == 4);
-    tap(222, 46);
+    tap(222, 112);
     assert(prefs["accent"] == 1);
-    tap(295, 120);
-    tap(295, 268);
-    assert(prefs["micro"] == 1 && mic_wanted);
-    tap(197, 268);
-    assert(prefs["micro"] == 0 && !mic_wanted);
-   
+    tap(295, 190);
     assert(prefs["yeux"] == 1);
+    tap(410, 268);
+    assert(prefs["tenue"] == 2);
+    tap(180, 268);
+    tap(180, 268);
+    tap(180, 268);
+    assert(prefs["tenue"] == 6);  // la liste boucle
     capture("5_reglages_ocean");
+    tap(180, 38);
+    assert(shown == 80);
+    drag(320, 112, 250, 112);
+    assert(prefs["lum"] < 60 && shown == prefs["lum"] && ui_page() == 5);
+    clock_value = {2026, 12, 26, 22, 5};
+    run(300);
+    assert(shown == 25);  // nuit automatique
+    tap(200, 190);
+    assert(shown == prefs["lum"] && prefs["nuit"] == 0);
+    tap(300, 190);
+    run(300);
+    assert(shown == 25);
+    capture("5_reglages_ecran");
+    tap(290, 38);
+    capture("5_reglages_iphone");
+    tap(395, 38);
+    tap(370, 112);
+    assert(prefs["micro"] == 1 && mic_wanted);
+    tap(220, 112);
+    assert(prefs["micro"] == 0 && !mic_wanted);
+    tap(370, 268);
+    assert(prefs["led"] == 1);
+    capture("5_reglages_options");
+
+    // La page LED existe maintenant, juste avant les réglages.
+    drag(240, 100, 240, 280);
+    assert(ui_page() == 4 && leds == LED_CONNECTED);
+    tap(184, 143);
+    assert(prefs["ledcoul"] == 3);
+    drag(200, 207, 300, 207);
+    assert(prefs["ledcoul"] == LED_FREE && prefs["ledteinte"] > 150 && prefs["ledteinte"] < 280);
+    int hue = prefs["ledteinte"];
+    capture("8_led");
+    drag(200, 207, 200, 60);  // glisser depuis le curseur : la page change, la couleur reste
+    assert(ui_page() == 5 && leds == LED_OFF && setting(SET_LED_HUE) == hue);
+    drag(240, 100, 240, 280);
+    tap(370, 74);
+    assert(prefs["ledon"] == 0);
+    next();
+    tap(395, 38);
+    tap(220, 268);
+    assert(prefs["led"] == 0);
 
     next();
+    assert(ui_page() == 6);
     capture("6_systeme");
-    tap(240, 268);
+    tap(80, 260);
+    assert(net_mode == NET_WEB);
+    tap(210, 260);
+    assert(net_mode == NET_UPDATE);
+    tap(360, 260);
     assert(forgotten == 0);
-    finger.point = {240, 268};
+    finger.point = {360, 260};
     finger.state = LV_INDEV_STATE_PRESSED;
     run(700);
     finger.state = LV_INDEV_STATE_RELEASED;
     run(100);
     assert(forgotten == 1);
 
-    next();
+    drag(240, 150, 240, 20);
+    run(600);
     assert(ui_page() == 0 && last_command == -1 && media.volume == volume);
-    drag(240, 100, 240, 280);
-    assert(ui_page() == 5);
+    capture("1_heure");
+    notify(AMS_PLAYER, PLAYER_PLAYBACK, "1,1,71");
+    phone = {false, "", 1, "Messages", "Camille", "On mange où ce soir ?"};
+    run(300);
+    capture("9_notification");
+    run(6500);
+    prefs["notifs"] = 2;
+    settings_load();
+    phone.notif_id = 2;
+    run(300);
+    capture("9_notification_texte");
+    tap(240, 40);  // un toucher la ferme
+    capture("1_apres_notification");
+    phone.call = true;
+    strcpy(phone.caller, "Camille Dupont");
+    run(300);
+    capture("9_appel");
+    last_command = -1;
+    tap(340, 220);
+    assert(answered == 1 && last_command == -1);
+    run(300);
+    prefs["appels"] = 0;
+    settings_load();
+    phone.call = true;
+    answered = -1;
+    run(300);
+    tap(240, 186);
+    assert(answered == -1 && last_command == CMD_TOGGLE);  // appels coupés : l'écran n'est pas recouvert
+    phone.call = false;
+
+    // Le lien grandit avec la musique et se garde.
+    int before = prefs.count("lien") ? prefs["lien"] : 200;
+    run(6 * 60000);
+    assert(prefs["lien"] > before && prefs["jour"] == day_number(clock_value));
+
+    // Les pages masquées sont sautées.
+    prefs["pgspectre"] = prefs["pgdb"] = 0;
+    prefs["micro"] = 0;
+    settings_load();
+    drag(240, 150, 240, 20);
+    assert(ui_page() == 3);
+    const char *outfits[] = {"aucune", "saison", "lunettes", "bonnet", "oreilles", "noeud", "casque"};
+    for (int i = 1; i <= 6; i++) {
+        prefs["tenue"] = i;
+        prefs["yeux"] = i % 3;
+        settings_load();
+        run(1500);
+        capture((std::string("t_") + outfits[i]).c_str());
+    }
 
     puts("OK");
     return 0;

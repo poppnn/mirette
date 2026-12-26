@@ -8,10 +8,8 @@
 #include "app.h"
 #include "audio.h"
 #include "eyes.h"
-
-#ifndef FW_VERSION  // fourni par la compilation GitHub
-#define FW_VERSION "dev"
-#endif
+#include "govee.h"
+#include "outfits.h"
 
 LV_FONT_DECLARE(font_caption)
 LV_FONT_DECLARE(font_18)
@@ -22,6 +20,8 @@ LV_FONT_DECLARE(font_icons)
 #define ICON_PLAY "\xEF\x81\x8B"
 #define ICON_PAUSE "\xEF\x81\x8C"
 #define ICON_NEXT "\xEF\x81\x8E"
+#define ICON_LEFT "\xEF\x81\x93"
+#define ICON_RIGHT "\xEF\x81\x94"
 
 // Couleurs du M5Dial Music
 static const lv_color_t GROUND = LV_COLOR_MAKE(0x0B, 0x0B, 0x0F);
@@ -39,18 +39,20 @@ static const uint32_t ACCENTS[][2] = {{0xFF7A45, 0xFF2E7E}, {0x3EE0FF, 0x4A6DFF}
                                       {0xFFD84A, 0xFF8F3D}, {0xFFB3C2, 0xFF4D6D}, {0xFFFFFF, 0x9D9DAB}};
 static const int ACCENT_COUNT = 6;
 
-// Tout est dessiné en 480x320 puis réduit. En 320x240, le contenu fait 320x213, centré en hauteur.
+// Coordonnées écrites en 480x320 ; S() les adapterait à un autre écran.
 static const int W = UI_WIDTH, H = UI_HEIGHT;
 static const float SCALE = W / 480.0f;
 static int S(int v) { return (int)lroundf(v * SCALE); }
 static const int TOP = (H - W * 2 / 3) / 2;
 
-enum Page { MUSIC, SPECTRUM, DECIBELS, COMPANION, SETTINGS, SYSTEM, PAGE_COUNT };
+enum Page { MUSIC, SPECTRUM, DECIBELS, COMPANION, LEDS, OPTIONS, SYSTEM, PAGE_COUNT };
 static lv_obj_t *pages[PAGE_COUNT], *dots[PAGE_COUNT];
 static int page = MUSIC;
 static MediaState media;
+static PhoneState phone;
+static ClockTime clock_time;
+static bool clock_known;
 
-static int accent, eye_style, mic_on, brightness;
 static lv_color_t accent_a, accent_b;
 static lv_style_t style_fill, style_accent_text;                 // suivent l'accent choisi
 
@@ -68,7 +70,7 @@ static uint16_t blend(uint16_t under, uint16_t over, float a) {
     return m | m >> 16;
 }
 
-// Halo de l'accent venu du haut. Le CYD n'a pas la mémoire d'une image entière : on garde l'intensité (moitié
+// Halo de l'accent venu du haut. Sans garder d'image entière en mémoire : l'intensité (moitié
 // gauche, un point sur deux) et la couleur de chaque niveau, tramée 4x4 car le RGB565 ferait des bandes.
 static uint8_t halo[H / 2][W / 4];
 static uint16_t halo_colors[64][16];
@@ -155,8 +157,8 @@ static void painter_begin() {
 }
 
 static void apply_accent() {
-    accent_a = lv_color_hex(ACCENTS[accent][0]);
-    accent_b = lv_color_hex(ACCENTS[accent][1]);
+    accent_a = lv_color_hex(ACCENTS[setting(SET_ACCENT)][0]);
+    accent_b = lv_color_hex(ACCENTS[setting(SET_ACCENT)][1]);
     lv_style_set_bg_color(&style_fill, accent_a);
     lv_style_set_bg_grad_color(&style_fill, accent_b);
     lv_style_set_bg_grad_dir(&style_fill, LV_GRAD_DIR_VER);
@@ -490,6 +492,9 @@ static EyeEffect effect = FX_NONE;
 static float effect_amount;
 static uint32_t last_pet = 0;
 static int pets = 0;
+static Bond bond;
+static uint32_t rewarded_at = 0;
+static float face_x, face_y;  // centre du visage dans l'image, en pixels
 static Face face = FACES[MOOD_NEUTRAL];
 int ui_mood() { return mood; }
 static float look_x, look_y, goal_x, goal_y, openness = 1;
@@ -505,10 +510,35 @@ static void on_pet(lv_event_t *) {
     pets = lv_tick_get() - last_pet < 1500 ? pets + 1 : 1;
     last_pet = lv_tick_get();
     react(pets >= 4 ? MOOD_GRUMPY : MOOD_HAPPY, 2500);
+    if (pets == 4) bond.add(-3);
+    else if (pets == 1 && (!rewarded_at || lv_tick_get() - rewarded_at > 60000)) {  // une caresse par minute compte
+        bond.add(2);
+        rewarded_at = lv_tick_get();
+    }
+}
+
+static int current_outfit() {
+    int outfit = setting(SET_OUTFIT);
+    if (outfit != OUTFIT_SEASON) return outfit;
+    return clock_known ? season_outfit(clock_time) : OUTFIT_NONE;
+}
+
+static void paint_outfit(int outfit, int y, int x1, int x2, uint16_t *out) {
+    uint16_t accent_color = pack(accent_at(y / (float)S(EYES_H)));
+    for (int x = x1; x <= x2; x++) {
+        bool hidden = false;  // les yeux assombris par un effet laisseraient voir les oreilles à travers
+        for (const Eye &e : eyes) hidden |= outfit == OUTFIT_EARS && box_distance(x - e.cx, y - e.cy, e.w / 2, e.h / 2, LV_MIN(e.r, LV_MIN(e.w, e.h) / 2)) < 0;
+        if (hidden) continue;
+        uint32_t color;
+        float cover = outfit_cover(outfit, (x - face_x) / SCALE, (y - face_y) / SCALE, SCALE, &color);
+        if (cover > 0) out[x - x1] = blend(out[x - x1], color == OUTFIT_ACCENT ? accent_color : pack(lv_color_hex(color)), cover);
+    }
 }
 
 static void paint_eyes(const Painted &, int y, int x1, int x2, uint16_t *out) {
     uint16_t glint_color = pack(INK);
+    int outfit = current_outfit();
+    if (outfit == OUTFIT_EARS) paint_outfit(outfit, y, x1, x2, out);  // derrière les yeux
     for (const Eye &e : eyes) {
         float dy = y - e.cy;
         if (fabsf(dy) > e.h / 2 + 1) continue;
@@ -520,6 +550,7 @@ static void paint_eyes(const Painted &, int y, int x1, int x2, uint16_t *out) {
             if (glint > 0) *p = blend(*p, glint_color, glint);
         }
     }
+    if (outfit != OUTFIT_NONE && outfit != OUTFIT_EARS) paint_outfit(outfit, y, x1, x2, out);
 }
 
 static void build_companion(lv_obj_t *p) {
@@ -532,14 +563,21 @@ static void build_companion(lv_obj_t *p) {
     lv_obj_add_event_cb(p, on_pet, LV_EVENT_SHORT_CLICKED, nullptr);
 }
 
+static bool is_night() {
+    int mode = setting(SET_NIGHT_MODE);
+    return mode == 2 || (mode == 1 && clock_known && night_hour(clock_time.hour, setting(SET_NIGHT_FROM), setting(SET_NIGHT_TO)));
+}
+
 static void choose_mood(uint32_t now) {
     if (now < reaction_until) mood = reaction;
     else if (media.playing) mood = MOOD_DANCE;
-    else if (now - last_event > NAP_AFTER_MS) mood = MOOD_SLEEPY;
+    else if (now - last_event > (setting(SET_BOND) && is_night() ? NAP_AFTER_MS / 3 : NAP_AFTER_MS)) mood = MOOD_SLEEPY;
     else mood = MOOD_NEUTRAL;
     if (mood == MOOD_NEUTRAL && now > next_whim) {
         next_whim = now + lv_rand(7000, 14000);
-        reaction = MOOD_CURIOUS;  // sans react() : une lubie ne le tient pas éveillé
+        // Sans react() : une lubie ne le tient pas éveillé. La nuit il bâille, et très attaché il sourit tout seul.
+        bool smiles = setting(SET_BOND) && bond.level() >= 2 && lv_rand(0, 2) == 0;
+        reaction = setting(SET_BOND) && is_night() ? MOOD_SLEEPY : smiles ? MOOD_HAPPY : MOOD_CURIOUS;
         reaction_until = now + 1800;
     }
 }
@@ -555,7 +593,12 @@ static void update_companion(uint32_t now) {
     look_x += ((still ? 0 : goal_x) - look_x) * 0.25f;
     look_y += ((still ? 0 : goal_y) - look_y) * 0.25f;
 
-    const float *to = &FACES[mood].width;
+    Face aim = FACES[mood];
+    if (mood == MOOD_NEUTRAL && setting(SET_BOND)) {  // timide : paupières basses ; attaché : début de sourire
+        aim.lid = bond.level() == 0 ? 0.22f : 0;
+        aim.cheek = bond.level() >= 2 ? 0.1f : 0;
+    }
+    const float *to = &aim.width;
     float *from = &face.width;
     for (unsigned i = 0; i < sizeof(Face) / sizeof(float); i++) from[i] += (to[i] - from[i]) * 0.28f;
 
@@ -563,7 +606,7 @@ static void update_companion(uint32_t now) {
     if (now > next_blink + 130) next_blink = now + lv_rand(1800, 5000);
     openness += ((blinking ? 0.05f : 1.0f) - openness) * 0.55f;
 
-    EyeEffect wished = mood == MOOD_DANCE && eye_style == EYES_PUPIL ? FX_RIPPLE : EFFECTS[mood];
+    EyeEffect wished = mood == MOOD_DANCE && setting(SET_EYES) == EYES_PUPIL ? FX_RIPPLE : EFFECTS[mood];
     if (wished != effect) effect_amount -= 0.2f;  // l'ancien effet s'efface avant le nouveau
     if (effect_amount <= 0) effect = wished;
     if (wished == effect) effect_amount = LV_MIN(1.0f, effect_amount + 0.2f);
@@ -574,7 +617,11 @@ static void update_companion(uint32_t now) {
     float beat = now / 1000.0f * 2 * (float)M_PI;
     float sway = dancing ? sinf(beat * 0.5f) * LV_MIN(1.0f, 0.3f + energy) : 0, bump = dancing ? pulse : 0;
     float breath = mood == MOOD_SLEEPY ? 5 * sinf(beat * 0.25f) : 0;
-    const EyeShape &shape = EYE_SHAPES[eye_style];
+    const EyeShape &shape = EYE_SHAPES[setting(SET_EYES)];
+    static float drop;
+    drop += (OUTFIT_DROP[current_outfit()] - drop) * 0.25f;
+    face_x = (EYES_W / 2 + look_x * 0.6f + sway * 12) * SCALE;
+    face_y = (EYES_H / 2 + drop + look_y * 0.6f + breath - 10 * bump) * SCALE;
     for (int i = 0; i < 2; i++) {
         Eye &e = eyes[i];
         float side = i ? 1 : -1, scale = 1 + side * face.uneven;
@@ -583,11 +630,11 @@ static void update_companion(uint32_t now) {
         e.h = LV_MAX(8.0f, shape.h * face.height * scale * openness * (1 + 0.16f * bump));
         e.r = shape.r * scale * LV_MAX(face.width, face.height);
         e.cx = EYES_W / 2 + side * 84 + look_x + sway * 12;
-        e.cy = EYES_H / 2 + look_y - side * sway * 9 + breath - 10 * bump;
+        e.cy = EYES_H / 2 + drop + look_y - side * sway * 9 + breath - 10 * bump;
         e.lid = face.lid;
         e.tilt = face.tilt;
         e.cheek = face.cheek;
-        e.pupil_r = eye_style == EYES_PUPIL && effect != FX_HEART && effect != FX_SPIRAL ? 30 * scale * (1 + 0.5f * bump) : 0;
+        e.pupil_r = setting(SET_EYES) == EYES_PUPIL && effect != FX_HEART && effect != FX_SPIRAL ? 30 * scale * (1 + 0.5f * bump) : 0;
         e.pupil_x = look_x * 0.42f;
         e.pupil_y = look_y * 0.7f + face.lid * 26 - face.cheek * 26;
         e.effect = effect;
@@ -602,110 +649,273 @@ static void update_companion(uint32_t now) {
     lv_obj_invalidate(eyes_obj);
 }
 
-// ---------- Réglages ----------
-
-static const int OPT_X = 150;
-static lv_obj_t *accent_marks[ACCENT_COUNT], *eye_buttons[EYE_STYLES], *mic_buttons[2], *brightness_slider, *brightness_label;
-
-static void show_choice(lv_obj_t *const *buttons, int count, int chosen) {
-    for (int i = 0; i < count; i++) {
-        lv_obj_set_style_border_color(buttons[i], i == chosen ? INK : HAIRLINE, 0);
-        lv_obj_set_style_border_width(buttons[i], i == chosen ? S(3) : 1, 0);
+// Le lien se garde d'un trajet à l'autre. shortcut: jusqu'à 5 minutes perdues si le contact est coupé entre deux
+// sauvegardes, c'est voulu pour ménager la mémoire flash.
+static void update_bond(uint32_t now) {
+    static uint32_t minute_at = 0;
+    static int minutes = 0, saved = -1, saved_day = -1;
+    if (!setting(SET_BOND)) return;
+    if (saved < 0) {
+        saved = bond.points;
+        saved_day = bond.last_day;
+    }
+    if (clock_known && day_number(clock_time) != bond.last_day) bond.see(day_number(clock_time));
+    if (now - minute_at >= 60000) {
+        minute_at = now;
+        minutes++;
+        if (media.playing) bond.add(1);
+    }
+    if (bond.last_day != saved_day || (minutes >= 5 && bond.points != saved)) {
+        minutes = 0;
+        pref_set("lien", saved = bond.points);
+        pref_set("jour", saved_day = bond.last_day);
     }
 }
 
-static void show_choices() {
-    for (int i = 0; i < ACCENT_COUNT; i++) lv_obj_set_style_border_opa(accent_marks[i], i == accent ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    show_choice(eye_buttons, EYE_STYLES, eye_style);
-    show_choice(mic_buttons, 2, mic_on);
+// ---------- LED ----------
+
+static const char *const LED_STATES[] = {"Barre non reliée", "Recherche de la barre", "Barre connectée"};
+static lv_obj_t *led_dot, *led_label, *led_power, *led_power_label, *led_marks[9], *led_hue, *led_level;
+
+static void show_leds() {
+    LedStatus state = led_status();
+    set_text(led_label, LED_STATES[state]);
+    lv_obj_set_style_bg_color(led_dot, state == LED_CONNECTED ? POSITIVE : INK3, 0);
+    bool on = setting(SET_LED_ON);
+    set_text(led_power_label, on ? "Allumées" : "Éteintes");
+    lv_obj_set_style_border_color(led_power, on ? INK : HAIRLINE, 0);
+    lv_obj_set_style_border_width(led_power, on ? S(3) : 1, 0);
+    for (int i = 0; i < 9; i++) lv_obj_set_style_border_opa(led_marks[i], i == setting(SET_LED_COLOR) ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_color(led_hue, lv_color_hex(hue_color(setting(SET_LED_HUE))), LV_PART_KNOB);
+    if (!lv_slider_is_dragged(led_hue)) lv_slider_set_value(led_hue, setting(SET_LED_HUE), LV_ANIM_OFF);
+    if (!lv_slider_is_dragged(led_level)) lv_slider_set_value(led_level, setting(SET_LED_LEVEL), LV_ANIM_OFF);
 }
 
-static void on_accent(lv_event_t *e) {
-    accent = (int)(intptr_t)lv_event_get_user_data(e);
-    pref_set("accent", accent);
-    apply_accent();
-    show_choices();
+static void on_led_color(lv_event_t *e) {
+    setting_set(SET_LED_COLOR, (int)(intptr_t)lv_event_get_user_data(e));
+    show_leds();
 }
 
-static void on_eyes(lv_event_t *e) {
-    eye_style = (int)(intptr_t)lv_event_get_user_data(e);
-    pref_set("yeux", eye_style);
-    show_choices();
+static void on_led_power(lv_event_t *) {
+    setting_set(SET_LED_ON, !setting(SET_LED_ON));
+    show_leds();
 }
 
-static void on_mic(lv_event_t *e) {
-    mic_on = (int)(intptr_t)lv_event_get_user_data(e);
-    pref_set("micro", mic_on);
-    mic_enable(mic_on);
-    show_choices();
-}
-
-static void show_brightness(int percent) {
-    lv_label_set_text_fmt(brightness_label, "%d %%", percent);
-    brightness_show(percent);
-}
-
-static void on_brightness(lv_event_t *e) {
-    lv_event_code_t code = lv_event_get_code(e);
-    int value = lv_slider_get_value(brightness_slider);
-    if (code == LV_EVENT_VALUE_CHANGED) show_brightness(value);
-    if (code == LV_EVENT_RELEASED) {
-        brightness = value;
-        pref_set("lum", value);
+// La barre suit le doigt, mais on n'enregistre qu'au relâcher.
+static void on_led_slider(lv_event_t *e) {
+    static int before_color, before;
+    SettingId id = (SettingId)(intptr_t)lv_event_get_user_data(e);
+    int value = lv_slider_get_value((lv_obj_t *)lv_event_get_target(e));
+    switch (lv_event_get_code(e)) {
+        case LV_EVENT_PRESSED:
+            before = setting(id);
+            before_color = setting(SET_LED_COLOR);
+            break;
+        case LV_EVENT_VALUE_CHANGED:
+            setting_preview(id, value);
+            if (id == SET_LED_HUE) setting_preview(SET_LED_COLOR, LED_FREE);
+            show_leds();
+            break;
+        case LV_EVENT_RELEASED:
+            setting_set(id, value);
+            setting_set(SET_LED_COLOR, setting(SET_LED_COLOR));
+            break;
+        case LV_EVENT_PRESS_LOST:  // c'était un changement de page
+            setting_preview(id, before);
+            setting_preview(SET_LED_COLOR, before_color);
+            break;
+        default: break;
     }
-    if (code == LV_EVENT_PRESS_LOST) {  // c'était un changement de page
-        lv_slider_set_value(brightness_slider, brightness, LV_ANIM_OFF);
-        show_brightness(brightness);
-    }
 }
 
-static void build_settings(lv_obj_t *p) {
-    const char *names[] = {"Couleur", "Yeux", "Luminosité", "Micro"};
-    for (int i = 0; i < 4; i++) label(p, 24, 34 + i * 74, 120, LV_TEXT_ALIGN_LEFT, &font_18, INK2, names[i]);
-
-    for (int i = 0; i < ACCENT_COUNT; i++) {
-        lv_obj_t *mark = accent_marks[i] = box(p, OPT_X + i * 49, 23, 46, 46, GROUND, LV_RADIUS_CIRCLE);
+static void build_leds(lv_obj_t *p) {
+    caption(p, 18, "LED");
+    lv_obj_t *chip = pill(p, 24, 48, 270, 52);
+    led_dot = box(chip, 18, 20, 10, 10, INK3, LV_RADIUS_CIRCLE);
+    led_label = label(chip, 40, 13, 226, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "");
+    led_power = pill(p, 306, 48, 136, 52);
+    make_button(led_power, on_led_power, LV_EVENT_CLICKED, 0);
+    led_power_label = label(led_power, 0, 0, 130, LV_TEXT_ALIGN_CENTER, &font_18, INK, "");
+    lv_obj_center(led_power_label);
+    for (int i = 0; i < 9; i++) {
+        lv_obj_t *mark = led_marks[i] = box(p, 20 + i * 47, 120, 46, 46, GROUND, LV_RADIUS_CIRCLE);
         lv_obj_set_style_bg_opa(mark, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_color(mark, INK, 0);
         lv_obj_set_style_border_width(mark, S(3), 0);
-        make_button(mark, on_accent, LV_EVENT_CLICKED, i);
-        lv_obj_t *disc = box(mark, 0, 0, 34, 34, lv_color_hex(ACCENTS[i][0]), LV_RADIUS_CIRCLE);
-        lv_obj_set_style_bg_grad_color(disc, lv_color_hex(ACCENTS[i][1]), 0);
-        lv_obj_set_style_bg_grad_dir(disc, LV_GRAD_DIR_VER, 0);
-        lv_obj_center(disc);
+        make_button(mark, on_led_color, LV_EVENT_CLICKED, i);
+        lv_obj_center(box(mark, 0, 0, 34, 34, lv_color_hex(LED_COLORS[i]), LV_RADIUS_CIRCLE));
     }
+    label(p, 24, 194, 100, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "Teinte");
+    led_hue = slider(p, 140, 202, 290, 0, 359);
+    static lv_grad_dsc_t rainbow;
+    rainbow.dir = LV_GRAD_DIR_HOR;
+    rainbow.stops_count = 7;
+    for (int i = 0; i < 7; i++) rainbow.stops[i] = {lv_color_hex(hue_color(i * 60 % 360)), LV_OPA_COVER, (uint8_t)(i * 255 / 6)};
+    lv_obj_set_style_bg_grad(led_hue, &rainbow, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(led_hue, LV_OPA_TRANSP, LV_PART_INDICATOR);
+    lv_obj_set_style_border_color(led_hue, INK, LV_PART_KNOB);
+    lv_obj_set_style_border_width(led_hue, S(3), LV_PART_KNOB);
+    lv_obj_add_event_cb(led_hue, on_led_slider, LV_EVENT_ALL, (void *)SET_LED_HUE);
+    label(p, 24, 252, 110, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "Intensité");
+    led_level = slider(p, 140, 260, 290, 5, 100);
+    lv_obj_add_event_cb(led_level, on_led_slider, LV_EVENT_ALL, (void *)SET_LED_LEVEL);
+    show_leds();
+}
 
-    for (int i = 0; i < EYE_STYLES; i++) {
-        lv_obj_t *b = eye_buttons[i] = pill(p, OPT_X + i * 98, 92, 92, 56);
-        make_button(b, on_eyes, LV_EVENT_CLICKED, i);
-        const EyeShape &s = EYE_SHAPES[i];
-        for (int side = -1; side <= 1; side += 2) {
-            lv_obj_t *eye = accent_box(b, 0, 0, (int)(s.w / 5.4f), (int)(s.h / 5.4f), (int)(s.r / 5.4f));
-            lv_obj_align(eye, LV_ALIGN_CENTER, S(side * 16), 0);
-            if (i == EYES_PUPIL) lv_obj_center(box(eye, 0, 0, 11, 11, GROUND, LV_RADIUS_CIRCLE));
+// ---------- Réglages ----------
+
+// Quatre onglets de trois lignes. Les réglages plus rares ne sont que dans la page web.
+static const char *const TAB_NAMES[] = {"Style", "Écran", "iPhone", "Options"};
+static const SettingId TAB_ROWS[4][3] = {{SET_ACCENT, SET_EYES, SET_OUTFIT}, {SET_DAY, SET_NIGHT_MODE, SET_NIGHT}, {SET_CLOCK, SET_CALLS, SET_NOTIFS}, {SET_MIC, SET_BOND, SET_LED}};
+static const int OPT_X = 150;
+
+struct Row {
+    lv_obj_t *choices[6];
+    int count;
+    lv_obj_t *slider, *value;  // curseur, ou valeur seule entre deux flèches
+};
+static lv_obj_t *tabs[4], *tab_buttons[4];
+static Row rows[SETTING_COUNT];
+static int tab = 0, shown_brightness = -1;
+
+static void layout_dots();
+
+static void update_brightness() {
+    int wanted = setting(is_night() ? SET_NIGHT : SET_DAY);
+    if (wanted != shown_brightness) brightness_show(shown_brightness = wanted);
+}
+
+static void show_row(SettingId id) {
+    Row &r = rows[id];
+    int value = setting(id);
+    char text[32];
+    for (int i = 0; i < r.count; i++) {
+        bool chosen = i == value;
+        lv_obj_set_style_border_color(r.choices[i], chosen ? INK : HAIRLINE, 0);
+        lv_obj_set_style_border_width(r.choices[i], chosen ? S(3) : 1, 0);
+        if (id == SET_ACCENT) lv_obj_set_style_border_opa(r.choices[i], chosen ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    }
+    if (r.slider) lv_slider_set_value(r.slider, value, LV_ANIM_OFF);
+    if (!r.value) return;
+    if (r.slider) snprintf(text, sizeof(text), "%d %%", value);
+    else setting_name(id, value, text, sizeof(text));
+    set_text(r.value, text);
+}
+
+static void change(SettingId id, int value) {
+    if (!setting_set(id, value)) return;
+    if (id == SET_ACCENT) apply_accent();
+    if (id == SET_MIC) mic_enable(value);
+    if (id == SET_LED) layout_dots();
+    show_row(id);
+    update_brightness();
+}
+
+static void on_choice(lv_event_t *e) {
+    int packed = (int)(intptr_t)lv_event_get_user_data(e);
+    change((SettingId)(packed >> 8), packed & 255);
+}
+
+static void on_step(lv_event_t *e) {
+    int packed = (int)(intptr_t)lv_event_get_user_data(e);
+    SettingId id = (SettingId)(packed >> 8);
+    int count = SETTINGS[id].max + 1;
+    change(id, (setting(id) + (packed & 1 ? 1 : count - 1)) % count);
+}
+
+static void on_brightness(lv_event_t *e) {
+    SettingId id = (SettingId)(intptr_t)lv_event_get_user_data(e);
+    int value = lv_slider_get_value(rows[id].slider);
+    lv_event_code_t code = lv_event_get_code(e);
+    if (code == LV_EVENT_VALUE_CHANGED) {
+        lv_label_set_text_fmt(rows[id].value, "%d %%", value);
+        brightness_show(shown_brightness = value);  // aperçu, même si c'est le réglage de l'autre moment
+    }
+    if (code == LV_EVENT_RELEASED) change(id, value);
+    if (code == LV_EVENT_PRESS_LOST) show_row(id);  // c'était un changement de page
+}
+
+static void show_tab(int chosen) {
+    tab = chosen;
+    for (int i = 0; i < 4; i++) {
+        lv_obj_set_flag(tabs[i], LV_OBJ_FLAG_HIDDEN, i != tab);
+        lv_obj_set_style_bg_color(tab_buttons[i], i == tab ? INK : SURFACE1, 0);
+        lv_obj_set_style_text_color(lv_obj_get_child(tab_buttons[i], 0), i == tab ? GROUND : INK2, 0);
+    }
+}
+
+static void on_tab(lv_event_t *e) { show_tab((int)(intptr_t)lv_event_get_user_data(e)); }
+
+static lv_obj_t *arrow(lv_obj_t *parent, int x, int y, SettingId id, int forward) {
+    lv_obj_t *b = pill(parent, x, y, 60, 56);
+    make_button(b, on_step, LV_EVENT_CLICKED, id << 8 | forward);
+    media_icon(b, INK2, forward ? ICON_RIGHT : ICON_LEFT);
+    return b;
+}
+
+static void build_row(lv_obj_t *p, SettingId id, int y) {  // y : milieu de la ligne
+    Row &r = rows[id];
+    label(p, 24, y - 13, 124, LV_TEXT_ALIGN_LEFT, &font_18, INK2, SETTINGS[id].label);
+    int options = SETTINGS[id].max + 1;
+    if (id == SET_ACCENT) {
+        for (int i = 0; i < ACCENT_COUNT; i++) {
+            lv_obj_t *mark = r.choices[r.count++] = box(p, OPT_X + i * 49, y - 23, 46, 46, GROUND, LV_RADIUS_CIRCLE);
+            lv_obj_set_style_bg_opa(mark, LV_OPA_TRANSP, 0);
+            make_button(mark, on_choice, LV_EVENT_CLICKED, id << 8 | i);
+            lv_obj_t *disc = box(mark, 0, 0, 34, 34, lv_color_hex(ACCENTS[i][0]), LV_RADIUS_CIRCLE);
+            lv_obj_set_style_bg_grad_color(disc, lv_color_hex(ACCENTS[i][1]), 0);
+            lv_obj_set_style_bg_grad_dir(disc, LV_GRAD_DIR_VER, 0);
+            lv_obj_center(disc);
+        }
+    } else if (!SETTINGS[id].names) {
+        r.slider = slider(p, OPT_X + 8, y - 5, 206, SETTINGS[id].min, SETTINGS[id].max);
+        r.value = label(p, 380, y - 13, 62, LV_TEXT_ALIGN_RIGHT, &font_18, INK, "");
+        lv_obj_add_event_cb(r.slider, on_brightness, LV_EVENT_ALL, (void *)id);
+    } else if (options > 3) {
+        arrow(p, OPT_X, y - 28, id, 0);
+        arrow(p, 380, y - 28, id, 1);
+        r.value = label(p, OPT_X + 64, y - 13, 162, LV_TEXT_ALIGN_CENTER, &font_18, INK, "");
+    } else {
+        int width = (290 - (options - 1) * 6) / options;
+        for (int i = 0; i < options; i++) {
+            lv_obj_t *b = r.choices[r.count++] = pill(p, OPT_X + i * (width + 6), y - 28, width, 56);
+            make_button(b, on_choice, LV_EVENT_CLICKED, id << 8 | i);
+            if (id == SET_EYES) {
+                const EyeShape &shape = EYE_SHAPES[i];
+                for (int side = -1; side <= 1; side += 2) {
+                    lv_obj_t *eye = accent_box(b, 0, 0, (int)(shape.w / 5.4f), (int)(shape.h / 5.4f), (int)(shape.r / 5.4f));
+                    lv_obj_align(eye, LV_ALIGN_CENTER, S(side * 16), 0);
+                    if (i == EYES_PUPIL) lv_obj_center(box(eye, 0, 0, 11, 11, GROUND, LV_RADIUS_CIRCLE));
+                }
+                continue;
+            }
+            char name[24];
+            setting_name(id, i, name, sizeof(name));
+            lv_obj_center(label(b, 0, 0, width - 6, LV_TEXT_ALIGN_CENTER, &font_18, INK, name));
         }
     }
+    show_row(id);
+}
 
-    brightness_slider = slider(p, OPT_X + 8, 190, 206, 5, 100);
-    brightness_label = label(p, 380, 182, 62, LV_TEXT_ALIGN_RIGHT, &font_18, INK, "");
-    lv_slider_set_value(brightness_slider, brightness, LV_ANIM_OFF);
-    show_brightness(brightness);
-    lv_obj_add_event_cb(brightness_slider, on_brightness, LV_EVENT_ALL, nullptr);
-
-    for (int i = 0; i < 2; i++) {
-        lv_obj_t *b = mic_buttons[i] = pill(p, OPT_X + i * 98, 240, 92, 56);
-        make_button(b, on_mic, LV_EVENT_CLICKED, i);
-        lv_obj_center(label(b, 0, 0, 80, LV_TEXT_ALIGN_CENTER, &font_18, INK, i ? "Avec" : "Sans"));
+static void build_settings(lv_obj_t *p) {
+    for (int i = 0; i < 4; i++) {
+        tab_buttons[i] = pill(p, 24 + i * 106, 14, 100, 48);
+        make_button(tab_buttons[i], on_tab, LV_EVENT_CLICKED, i);
+        lv_obj_center(label(tab_buttons[i], 0, 0, 96, LV_TEXT_ALIGN_CENTER, &font_18, INK2, TAB_NAMES[i]));
+        tabs[i] = box(p, 0, 70, 456, 250, GROUND, 0);
+        lv_obj_set_style_bg_opa(tabs[i], LV_OPA_TRANSP, 0);
+        for (int r = 0; r < 3; r++) build_row(tabs[i], TAB_ROWS[i][r], 42 + r * 78);
     }
-    show_choices();
+    show_tab(0);
 }
 
 // ---------- Système ----------
 
-enum { INFO_TEMP, INFO_UPTIME, INFO_VERSION, INFO_RAM, INFO_PSRAM, INFO_COUNT };
+enum { INFO_BOND, INFO_TEMP, INFO_UPTIME, INFO_VERSION, INFO_RAM, INFO_PSRAM, INFO_COUNT };
 static lv_obj_t *info[INFO_COUNT], *phone_dot, *phone_label;
 
 static void on_forget(lv_event_t *) { media_forget(); }
+static void on_net(lv_event_t *e) { net_restart((NetMode)(intptr_t)lv_event_get_user_data(e)); }
 
 static void build_system(lv_obj_t *p) {
     caption(p, 18, "SYSTÈME");
@@ -713,18 +923,22 @@ static void build_system(lv_obj_t *p) {
     phone_dot = box(chip, 16, 14, 10, 10, INK3, LV_RADIUS_CIRCLE);
     phone_label = label(chip, 34, 7, 166, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "");
 
-    const char *names[INFO_COUNT] = {"Puce", "Allumé", "Version", "RAM libre", "PSRAM libre"};
+    const char *names[INFO_COUNT] = {"Lien", "Puce", "Allumé", "Version", "RAM libre", "PSRAM libre"};
     for (int i = 0; i < INFO_COUNT; i++) {
-        int x = i < 3 ? 32 : 250, y = 104 + i % 3 * 40;
+        int x = i < 3 ? 32 : 250, y = 98 + i % 3 * 38;
         label(p, x, y, 130, LV_TEXT_ALIGN_LEFT, &font_18, INK3, names[i]);
         info[i] = label(p, x + 100, y, 94, LV_TEXT_ALIGN_RIGHT, &font_18, INK, "");
-        if (i % 3 < 2 && i < INFO_COUNT - 1) box(p, x, y + 31, 194, 1, HAIRLINE, 0);
+        if (i % 3 < 2) box(p, x, y + 30, 194, 1, HAIRLINE, 0);
     }
     set_text(info[INFO_VERSION], FW_VERSION);
 
-    lv_obj_t *forget = pill(p, 90, 240, 300, 56);
-    make_button(forget, on_forget, LV_EVENT_LONG_PRESSED, 0);
-    lv_obj_center(label(forget, 0, 0, 290, LV_TEXT_ALIGN_CENTER, &font_18, INK, "Oublier l'iPhone (appui long)"));
+    const struct { const char *text; lv_event_cb_t cb; lv_event_code_t code; int value; } buttons[] = {
+        {"Page web", on_net, LV_EVENT_CLICKED, NET_WEB}, {"Mise à jour", on_net, LV_EVENT_CLICKED, NET_UPDATE}, {"Oublier l'iPhone\nappui long", on_forget, LV_EVENT_LONG_PRESSED, 0}};
+    for (int i = 0; i < 3; i++) {
+        lv_obj_t *b = pill(p, i < 2 ? 24 + i * 128 : 280, 230, i < 2 ? 120 : 168, 62);
+        make_button(b, buttons[i].cb, buttons[i].code, buttons[i].value);
+        lv_obj_center(label(b, 0, 0, i < 2 ? 116 : 164, LV_TEXT_ALIGN_CENTER, &font_18, INK, buttons[i].text));
+    }
 }
 
 static void update_system() {
@@ -732,20 +946,119 @@ static void update_system() {
     char text[24];
     set_text(phone_label, media.connected ? "iPhone connecté" : "iPhone absent");
     lv_obj_set_style_bg_color(phone_dot, media.connected ? POSITIVE : INK3, 0);
-    snprintf(text, sizeof(text), isnan(s.chip_temp) ? "--" : "%.0f °C", s.chip_temp);
+    set_text(info[INFO_BOND], setting(SET_BOND) ? bond.name() : "--");
+    snprintf(text, sizeof(text), "%.0f °C", s.chip_temp);
     set_text(info[INFO_TEMP], text);
     snprintf(text, sizeof(text), "%u h %02u", (unsigned)(s.uptime_s / 3600), (unsigned)(s.uptime_s / 60 % 60));
     set_text(info[INFO_UPTIME], text);
     snprintf(text, sizeof(text), "%u Ko", (unsigned)(s.free_ram / 1024));
     set_text(info[INFO_RAM], text);
-    snprintf(text, sizeof(text), s.free_psram ? "%.1f Mo" : "--", s.free_psram / 1048576.0f);
+    snprintf(text, sizeof(text), "%.1f Mo", s.free_psram / 1048576.0f);
     set_text(info[INFO_PSRAM], text);
+}
+
+// ---------- Heure, appels et notifications, par-dessus toutes les pages ----------
+
+static const uint32_t TOAST_MS = 6000;
+static lv_obj_t *clock_label, *toast, *toast_app, *toast_title, *toast_message, *call_screen, *call_name;
+static uint32_t toast_until = 0;
+static Painted backdrop;
+
+static void on_toast(lv_event_t *) { toast_until = 0; }
+static void on_answer(lv_event_t *e) {
+    phone_answer(lv_event_get_user_data(e) != nullptr);
+    lv_obj_add_flag(call_screen, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void build_overlays() {
+    lv_obj_t *top = lv_layer_top();
+    clock_label = label(top, 24, 14, 80, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "");
+
+    toast = box(top, 16, 10, 440, 96, SURFACE1, 22);
+    lv_obj_set_style_border_color(toast, HAIRLINE, 0);
+    lv_obj_set_style_border_width(toast, 1, 0);
+    make_button(toast, on_toast, LV_EVENT_CLICKED, 0);
+    toast_app = label(toast, 20, 8, 400, LV_TEXT_ALIGN_LEFT, &font_caption, INK3, "");
+    lv_obj_add_style(toast_app, &style_accent_text, 0);
+    lv_obj_remove_local_style_prop(toast_app, LV_STYLE_TEXT_COLOR, 0);
+    toast_title = label(toast, 20, 32, 400, LV_TEXT_ALIGN_LEFT, &font_18, INK, "");
+    toast_message = label(toast, 20, 60, 400, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "");
+    for (lv_obj_t *l : {toast_title, toast_message}) {
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
+        lv_obj_set_height(l, S(26));
+    }
+    lv_obj_add_flag(toast, LV_OBJ_FLAG_HIDDEN);
+
+    call_screen = box(top, 0, 0, 480, 320, GROUND, 0);
+    lv_obj_set_pos(call_screen, 0, -TOP);
+    lv_obj_set_size(call_screen, W, H);
+    lv_obj_set_style_pad_top(call_screen, TOP, 0);
+    lv_obj_set_style_bg_image_src(call_screen, &backdrop, 0);
+    lv_obj_add_flag(call_screen, LV_OBJ_FLAG_CLICKABLE);  // rien ne passe aux boutons de la page dessous
+    caption(call_screen, 50, "APPEL");
+    call_name = label(call_screen, 30, 80, 420, LV_TEXT_ALIGN_CENTER, &font_32, INK, "");
+    lv_label_set_long_mode(call_name, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    for (int accept = 0; accept < 2; accept++) {
+        lv_obj_t *b = box(call_screen, accept ? 248 : 40, 170, 192, 104, accept ? POSITIVE : NEGATIVE, 28);
+        make_button(b, on_answer, LV_EVENT_CLICKED, accept);
+        lv_obj_center(label(b, 0, 0, 180, LV_TEXT_ALIGN_CENTER, &font_32, GROUND, accept ? "Répondre" : "Refuser"));
+    }
+    lv_obj_add_flag(call_screen, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void update_overlays(uint32_t now) {
+    static uint32_t seen_notif = 0;
+    static bool was_ringing = false;
+    char text[8] = "";
+    if (clock_known && setting(SET_CLOCK) && page != OPTIONS) snprintf(text, sizeof(text), "%02d:%02d", clock_time.hour, clock_time.minute);
+    set_text(clock_label, text);
+
+    bool ringing = phone.call && setting(SET_CALLS);
+    if (ringing) set_text(call_name, phone.caller);
+    if (ringing != was_ringing) {
+        lv_obj_set_flag(call_screen, LV_OBJ_FLAG_HIDDEN, !ringing);
+        if (ringing) react(MOOD_SURPRISED, 2000);
+    }
+    was_ringing = ringing;
+
+    if (phone.notif_id != seen_notif) {
+        seen_notif = phone.notif_id;
+        if (setting(SET_NOTIFS)) {
+            bool message = setting(SET_NOTIFS) == 2 && phone.message[0];
+            set_text(toast_app, phone.app);
+            set_text(toast_title, phone.title);
+            set_text(toast_message, message ? phone.message : "");
+            lv_obj_set_height(toast, S(message ? 96 : 68));
+            toast_until = now + TOAST_MS;
+            react(MOOD_SURPRISED, 900);
+        }
+    }
+    lv_obj_set_flag(toast, LV_OBJ_FLAG_HIDDEN, now >= toast_until);
 }
 
 // ---------- Navigation ----------
 
+static bool page_enabled(int p) {
+    switch (p) {
+        case SPECTRUM: return setting(SET_PAGE_SPECTRUM);
+        case DECIBELS: return setting(SET_PAGE_DECIBELS);
+        case COMPANION: return setting(SET_PAGE_COMPANION);
+        case LEDS: return setting(SET_LED);
+        default: return true;
+    }
+}
+
 static void show_dots() {
-    for (int i = 0; i < PAGE_COUNT; i++) lv_obj_set_style_bg_opa(dots[i], i == page ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    for (int i = 0; i < PAGE_COUNT; i++) lv_obj_set_style_opa(lv_obj_get_child(dots[i], 0), i == page ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+}
+
+static void layout_dots() {
+    int count = 0, i = 0;
+    for (int p = 0; p < PAGE_COUNT; p++) count += page_enabled(p);
+    for (int p = 0; p < PAGE_COUNT; p++) {
+        lv_obj_set_flag(dots[p], LV_OBJ_FLAG_HIDDEN, !page_enabled(p));
+        if (page_enabled(p)) lv_obj_set_y(dots[p], S(156 - (count - 1) * 10 + i++ * 20));
+    }
 }
 
 static void on_gesture(lv_event_t *) {
@@ -753,8 +1066,10 @@ static void on_gesture(lv_event_t *) {
     lv_dir_t dir = lv_indev_get_gesture_dir(indev);
     if (dir != LV_DIR_TOP && dir != LV_DIR_BOTTOM) return;
     bool up = dir == LV_DIR_TOP;
-    page = (page + (up ? 1 : PAGE_COUNT - 1)) % PAGE_COUNT;
+    do page = (page + (up ? 1 : PAGE_COUNT - 1)) % PAGE_COUNT;
+    while (!page_enabled(page));
     lv_indev_wait_release(indev);  // le bouton sous le doigt ne doit pas se déclencher
+    led_page(page == LEDS);
     lv_screen_load_anim(pages[page], up ? LV_SCR_LOAD_ANIM_MOVE_TOP : LV_SCR_LOAD_ANIM_MOVE_BOTTOM, 220, 0, false);
     show_dots();
 }
@@ -771,48 +1086,112 @@ static void tick_slow(lv_timer_t *) {
     char old_title[sizeof(media.title)];
     strcpy(old_title, media.title);
     media = media_get();
+    phone = phone_get();
+    clock_known = clock_now(&clock_time);
     uint32_t now = lv_tick_get();  // après media_get(), sinon now - media.stamp peut être négatif
-    if (media.connected && !was_connected) react(MOOD_HAPPY, 3000);
+    if (media.connected && !was_connected) react(!setting(SET_BOND) || bond.level() > 0 ? MOOD_HAPPY : MOOD_CURIOUS, 3000);
     if (media.playing) last_event = now;
     if (old_title[0] && media.title[0] && strcmp(old_title, media.title) != 0) react(MOOD_SURPRISED, 700);
     static float usual_db = NAN;  // un bruit soudain le surprend, pas une musique forte
     if (sound_db >= DB_LOUD && sound_db > usual_db + 15) react(MOOD_SURPRISED, 800);
     usual_db = isnan(usual_db) || isnan(sound_db) ? sound_db : usual_db + (sound_db - usual_db) * 0.1f;
+    update_bond(now);
+    update_overlays(now);
     update_music(now);
     update_decibels(sound_db);
+    if (!lv_slider_is_dragged(rows[SET_DAY].slider) && !lv_slider_is_dragged(rows[SET_NIGHT].slider)) update_brightness();
+    if (page == LEDS) show_leds();
     if (page == SYSTEM) update_system();
 }
 
-void ui_begin() {
-    accent = LV_CLAMP(0, pref_get("accent", 0), ACCENT_COUNT - 1);
-    eye_style = LV_CLAMP(0, pref_get("yeux", EYES_CAPSULE), EYE_STYLES - 1);
-    mic_on = pref_get("micro", 0) != 0;
-    mic_enable(mic_on);
-    brightness = LV_CLAMP(5, pref_get("lum", 80), 100);
+static void ui_common_begin() {
     lv_style_init(&style_fill);
     lv_style_init(&style_accent_text);
     painter_begin();
-    static Painted backdrop;
     painted_init(backdrop, 0, 0, W, H);
     build_halo();
     apply_accent();
+    lv_obj_set_style_pad_top(lv_layer_top(), TOP, 0);
+}
 
-    void (*const builders[PAGE_COUNT])(lv_obj_t *) = {build_music, build_spectrum, build_decibels, build_companion, build_settings, build_system};
+static lv_obj_t *new_page() {
+    lv_obj_t *p = lv_obj_create(nullptr);
+    lv_obj_set_style_bg_color(p, GROUND, 0);
+    lv_obj_set_style_bg_image_src(p, &backdrop, 0);
+    lv_obj_set_style_pad_top(p, TOP, 0);
+    lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
+    return p;
+}
+
+void ui_begin() {
+    ui_common_begin();
+    mic_enable(setting(SET_MIC));
+    bond.points = LV_CLAMP(0, pref_get("lien", 200), 1000);
+    bond.last_day = pref_get("jour", 0);
+
+    void (*const builders[PAGE_COUNT])(lv_obj_t *) = {build_music, build_spectrum, build_decibels, build_companion, build_leds, build_settings, build_system};
     for (int i = 0; i < PAGE_COUNT; i++) {
-        pages[i] = lv_obj_create(nullptr);
-        lv_obj_set_style_bg_color(pages[i], GROUND, 0);
-        lv_obj_set_style_bg_image_src(pages[i], &backdrop, 0);
-        lv_obj_set_style_pad_top(pages[i], TOP, 0);
-        lv_obj_remove_flag(pages[i], LV_OBJ_FLAG_SCROLLABLE);
+        pages[i] = new_page();
         lv_obj_add_event_cb(pages[i], on_gesture, LV_EVENT_GESTURE, nullptr);
         builders[i](pages[i]);
-        box(lv_layer_top(), 464, 106 + i * 20, 8, 8, SURFACE2, LV_RADIUS_CIRCLE);
-        dots[i] = accent_box(lv_layer_top(), 464, 106 + i * 20, 8, 8, LV_RADIUS_CIRCLE);
+        dots[i] = box(lv_layer_top(), 464, 0, 8, 8, SURFACE2, LV_RADIUS_CIRCLE);
+        accent_box(dots[i], 0, 0, 8, 8, LV_RADIUS_CIRCLE);
     }
-    lv_obj_set_style_pad_top(lv_layer_top(), TOP, 0);
+    layout_dots();
     show_dots();
+    build_overlays();
+    update_brightness();
     update_companion(0);
     lv_screen_load(pages[page]);
     lv_timer_create(tick_fast, 33, nullptr);
     lv_timer_ready(lv_timer_create(tick_slow, 150, nullptr));
+}
+
+// ---------- Page web et mise à jour ----------
+
+static lv_obj_t *net_title, *net_line, *net_detail, *net_qr, *net_bar;
+
+static void tick_session(lv_timer_t *) {
+    static char shown_qr[sizeof(NetStatus::qr)] = "";
+    NetStatus s = net_status();
+    bool qr = s.qr[0];
+    set_text(net_title, s.title);
+    set_text(net_line, s.line);
+    set_text(net_detail, s.detail);
+    int x = qr ? 214 : 40, w = qr ? 240 : 400;  // le texte laisse la place au QR code
+    for (lv_obj_t *l : {net_title, net_line, net_detail}) {
+        lv_obj_set_x(l, S(x));
+        lv_obj_set_width(l, S(w));
+        lv_obj_set_style_text_align(l, qr ? LV_TEXT_ALIGN_LEFT : LV_TEXT_ALIGN_CENTER, 0);
+    }
+    lv_obj_set_flag(net_qr, LV_OBJ_FLAG_HIDDEN, !qr);
+    if (qr && strcmp(shown_qr, s.qr) != 0) {
+        strcpy(shown_qr, s.qr);
+        lv_qrcode_update(net_qr, s.qr, strlen(s.qr));
+    }
+    lv_obj_set_flag(net_bar, LV_OBJ_FLAG_HIDDEN, s.progress < 0);
+    lv_obj_set_width(net_bar, S(8 + (int)(392 * LV_CLAMP(0.0f, s.progress, 1.0f))));
+}
+
+void ui_session_begin() {
+    ui_common_begin();
+    brightness_show(setting(SET_DAY));
+    lv_obj_t *p = new_page();
+    net_title = label(p, 40, 48, 400, LV_TEXT_ALIGN_CENTER, &font_18, INK3, "");
+    net_line = label(p, 40, 76, 400, LV_TEXT_ALIGN_CENTER, &font_32, INK, "");
+    lv_label_set_long_mode(net_line, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
+    net_detail = label(p, 40, 128, 400, LV_TEXT_ALIGN_CENTER, &font_18, INK2, "");
+    net_qr = lv_qrcode_create(p);
+    lv_qrcode_set_size(net_qr, S(150));
+    lv_qrcode_set_dark_color(net_qr, GROUND);
+    lv_qrcode_set_light_color(net_qr, INK);
+    lv_obj_set_pos(net_qr, S(34), S(52));
+    lv_obj_set_style_border_color(net_qr, INK, 0);  // marge claire, nécessaire à l'appareil photo
+    lv_obj_set_style_border_width(net_qr, S(8), 0);
+    net_bar = accent_box(p, 40, 206, 8, 10, 5);
+    lv_obj_t *quit = pill(p, 150, 236, 180, 60);
+    make_button(quit, on_net, LV_EVENT_CLICKED, NET_NONE);
+    lv_obj_center(label(quit, 0, 0, 170, LV_TEXT_ALIGN_CENTER, &font_18, INK, "Quitter"));
+    lv_screen_load(p);
+    lv_timer_ready(lv_timer_create(tick_session, 100, nullptr));
 }

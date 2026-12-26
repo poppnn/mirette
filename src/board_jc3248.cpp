@@ -42,5 +42,3 @@ bool board_touch(int *x, int *y) {
     *y = constrain(UI_HEIGHT - raw_x, 0, UI_HEIGHT - 1);
     return true;
 }
-
-void board_loop() {}

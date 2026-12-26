@@ -3,7 +3,10 @@
 #include <Arduino.h>
 #include <NimBLEDevice.h>
 #include <mutex>
+#include <sys/time.h>
 #include "ams_protocol.h"
+#include "ancs.h"
+#include "phone_protocol.h"
 
 static const NimBLEUUID AMS_SERVICE("89D3502B-0F36-433A-8EF4-C502AD55F8DC");
 static const NimBLEUUID AMS_REMOTE_COMMAND("9B3C81D8-57B1-4A8A-B8DF-0E56F7CA51C2");
@@ -46,9 +49,39 @@ struct ServerCallbacks : NimBLEServerCallbacks {
     }
 };
 
+// L'heure de l'iPhone est locale : on la range comme si c'était de l'UTC, pour ne jamais parler de fuseau.
+static void on_time(NimBLERemoteCharacteristic *, uint8_t *data, size_t len, bool) {
+    ClockTime t;
+    tm fields = {};
+    if (!cts_parse(data, len, &t, &fields.tm_sec)) return;
+    fields.tm_year = t.year - 1900;
+    fields.tm_mon = t.month - 1;
+    fields.tm_mday = t.day;
+    fields.tm_hour = t.hour;
+    fields.tm_min = t.minute;
+    timeval now = {mktime(&fields), 0};
+    settimeofday(&now, nullptr);
+}
+
+bool clock_now(ClockTime *t) {
+    time_t now = time(nullptr);
+    tm f;
+    gmtime_r(&now, &f);
+    *t = {f.tm_year + 1900, f.tm_mon + 1, f.tm_mday, f.tm_hour, f.tm_min};
+    return t->year >= 2024;
+}
+
+static void subscribe_time(NimBLEClient *client) {
+    NimBLERemoteService *service = client->getService(NimBLEUUID((uint16_t)0x1805));
+    auto *current = service ? service->getCharacteristic(NimBLEUUID((uint16_t)0x2A2B)) : nullptr;
+    if (!current) return;
+    NimBLEAttValue value = current->readValue();
+    on_time(nullptr, (uint8_t *)value.data(), value.size(), false);
+    current->subscribe(true, on_time);  // changement d'heure ou de fuseau
+}
+
 // Renvoie la caractéristique de commande, ou nullptr si l'iPhone n'est pas prêt.
-static NimBLERemoteCharacteristic *subscribe(uint16_t conn) {
-    NimBLEClient *client = server->getClient(conn);
+static NimBLERemoteCharacteristic *subscribe(uint16_t conn, NimBLEClient *client) {
     NimBLERemoteService *service = client ? client->getService(AMS_SERVICE) : nullptr;
     if (!service) return nullptr;
     auto *remote = service->getCharacteristic(AMS_REMOTE_COMMAND);
@@ -96,6 +129,8 @@ static void step_volume(NimBLERemoteCharacteristic *remote) {
 static void media_task(void *) {
     uint16_t active = BLE_HS_CONN_HANDLE_NONE;
     NimBLERemoteCharacteristic *remote = nullptr;
+    NimBLEClient *client = nullptr;
+    uint32_t ancs_tried = 0;
     int failures = 0;
     for (;;) {
         uint8_t cmd;
@@ -112,19 +147,30 @@ static void media_task(void *) {
             active = conn;
             remote = nullptr;
             failures = 0;
+            ancs_reset();
         }
         if (active == BLE_HS_CONN_HANDLE_NONE) continue;
         if (!remote) {
-            remote = subscribe(active);
+            client = server->getClient(active);  // efface les services déjà lus : une fois par essai, jamais ailleurs
+            remote = subscribe(active, client);
             if (!remote) {
                 // Pas un iPhone : on libère la place, sinon le vrai ne peut plus se connecter.
                 if (++failures == 5) server->disconnect(active);
                 delay(1000);
+                continue;
             }
+            subscribe_time(client);
+            ancs_tried = 0;
             continue;
         }
         if (has_cmd) remote->writeValue(&cmd, 1, true);
         step_volume(remote);
+        // L'iPhone demande une fois l'autorisation : on réessaie tant qu'elle n'est pas donnée.
+        if (!ancs_ready() && (setting(SET_CALLS) || setting(SET_NOTIFS)) && (!ancs_tried || millis() - ancs_tried > 15000)) {
+            ancs_tried = millis();
+            ancs_subscribe(client);
+        }
+        ancs_poll();
     }
 }
 
@@ -155,7 +201,7 @@ void media_begin() {
     advertising->setScanResponseData(scan);
     advertising->start();
 
-    xTaskCreatePinnedToCore(media_task, "media", 6144, nullptr, 1, nullptr, 0);
+    xTaskCreatePinnedToCore(media_task, "media", 7168, nullptr, 1, nullptr, 0);
 }
 
 MediaState media_get() {

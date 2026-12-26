@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mirette : installer le firmware</title>
-<meta name="description" content="Installe Mirette, le tableau de bord de voiture qui te regarde, sur un écran JC3248W535 ou CYD depuis le navigateur.">
+<meta name="description" content="Installe Mirette, le tableau de bord de voiture qui te regarde, sur l'écran JC3248W535 depuis le navigateur.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b0b0f'/><rect x='5' y='9' width='9' height='14' rx='4' fill='%23ff7a45'/><rect x='18' y='9' width='9' height='14' rx='4' fill='%23ff7a45'/></svg>">
 <script type="module" src="https://unpkg.com/esp-web-tools@10.1.0/dist/web/install-button.js?module"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -37,14 +37,6 @@
   table { border-collapse:collapse; }
   th, td { padding:10px 28px 10px 0; text-align:left; border-bottom:1px solid var(--surface); }
   th { color:var(--muted); font-size:15px; font-weight:500; }
-  fieldset { border:0; margin:20px 0 0; padding:0; display:flex; flex-wrap:wrap; gap:10px; }
-  legend { padding:0; margin-bottom:8px; color:var(--muted); font-size:15px; }
-  fieldset label { position:relative; cursor:pointer; }
-  fieldset input { position:absolute; inset:0; margin:0; opacity:0; cursor:pointer; }
-  fieldset span { display:block; padding:10px 18px; border-radius:14px; border:2px solid var(--surface); background:#17171d; font-weight:700; }
-  fieldset small { display:block; color:var(--muted); font-size:14px; font-weight:500; }
-  fieldset input:checked + span { border-color:var(--accent); }
-  fieldset input:focus-visible + span { outline:3px solid var(--text); outline-offset:3px; }
   @media (max-width:720px) { .top { grid-template-columns:1fr; gap:28px; } h1 { font-size:32px; } }
   @media (max-width:480px) { .shots { grid-template-columns:1fr; } }
 </style>
@@ -55,11 +47,6 @@
     <div>
       <h1>Mirette</h1>
       <p>Le tableau de bord de voiture qui a des yeux. Il affiche la musique de l'iPhone et danse avec elle.</p>
-      <fieldset>
-        <legend>Ton écran</legend>
-        <label><input type="radio" name="screen" value="manifest.json" checked><span>JC3248W535<small>3,5 pouces, 480×320</small></span></label>
-        <label><input type="radio" name="screen" value="manifest-cyd.json"><span>CYD<small>2,8 pouces résistif, 320×240</small></span></label>
-      </fieldset>
       <esp-web-install-button manifest="manifest.json">
         <button slot="activate">Installer sur l'écran</button>
         <span slot="unsupported">Ce navigateur ne peut pas flasher l'écran. Ouvre cette page dans Chrome ou Edge, sur un ordinateur.</span>
@@ -72,49 +59,53 @@
 
   <h2>Installation</h2>
   <ol>
-    <li>Choisis ton écran ci-dessus, puis branche-le à l'ordinateur en USB, avec un câble qui transmet les données.</li>
+    <li>Branche l'écran à l'ordinateur en USB-C, avec un câble qui transmet les données.</li>
     <li>Clique sur « Installer sur l'écran » et choisis le port série de l'écran.</li>
     <li>Pour une mise à jour, laisse « Erase device » décoché : la luminosité et l'iPhone appairé sont conservés.</li>
     <li>Sur l'iPhone, ouvre Réglages, puis Bluetooth, choisis « Mirette » et accepte l'appairage.</li>
   </ol>
-  <p class="muted" style="margin-top:14px"><strong>CYD, couleurs en négatif ?</strong> Appuie une fois sur le bouton BOOT de la carte : le choix est retenu.</p>
-  <p class="muted"><strong>CYD, aucun port ou installation bloquée ?</strong> Installe le pilote USB CH340, puis maintiens BOOT pendant que l'installation démarre.</p>
-  <p class="muted"><strong>JC3248W535, aucun port ?</strong> Maintiens le bouton BOOT de la carte, appuie une fois sur RESET, relâche BOOT, puis réessaie. Après l'installation, appuie sur RESET.</p>
+  <p class="muted" style="margin-top:14px"><strong>Aucun port proposé ?</strong> Maintiens le bouton BOOT de la carte, appuie une fois sur RESET, relâche BOOT, puis réessaie. Après l'installation, appuie sur RESET.</p>
   <p class="muted">Pour ajouter un autre iPhone, éteins et rallume l'écran : un nouveau téléphone n'est accepté que pendant les 2 premières minutes.</p>
   <p class="muted"><strong>Après « Oublier l'iPhone » sur l'écran,</strong> oublie aussi « Mirette » dans Réglages, puis Bluetooth, sur l'iPhone. Sinon il refuse de se reconnecter.</p>
   <p class="muted"><strong>Écran noir après l'installation ?</strong> Clique encore sur « Installer sur l'écran », choisis le port, puis « Logs &amp; Console » : la cause y est écrite.</p>
 
   <h2>Les autres pages</h2>
-  <p>Glisse vers le haut ou vers le bas pour changer de page. Elles tournent en boucle.</p>
+  <p>Glisse vers le haut ou vers le bas pour changer de page. Elles tournent en boucle, et tu peux masquer celles qui ne te servent pas.</p>
   <div class="shots">
     <figure><img loading="lazy" src="img/2_spectre.png" width="480" height="320" alt="Vingt barres orange et rose de hauteurs différentes"><figcaption>Spectre : en direct avec un micro, simulé sans</figcaption></figure>
     <figure><img loading="lazy" src="img/3_decibels.png" width="480" height="320" alt="Cadran de 30 à 120 décibels, indiquant 72"><figcaption>Décibels : demande un micro</figcaption></figure>
     <figure><img loading="lazy" src="img/compagnon.gif" width="480" height="320" alt="Deux grands yeux animés qui changent d'humeur"><figcaption>Compagnon : il danse, a des cœurs dans les yeux, boude et s'endort</figcaption></figure>
-    <figure><img loading="lazy" src="img/5_reglages.png" width="480" height="320" alt="Choix de la couleur, du style des yeux, de la luminosité et du micro"><figcaption>Réglages : couleur, yeux, luminosité et micro</figcaption></figure>
+    <figure><img loading="lazy" src="img/5_reglages.png" width="480" height="320" alt="Choix de la couleur, du style des yeux et de la tenue"><figcaption>Réglages : style, écran, iPhone et options</figcaption></figure>
+    <figure><img loading="lazy" src="img/8_led.png" width="480" height="320" alt="Couleurs, teinte et intensité des LED"><figcaption>LED Govee H7090 : à activer dans les options</figcaption></figure>
+    <figure><img loading="lazy" src="img/tenues.png" width="480" height="320" alt="Mirette avec un bonnet, des lunettes, des oreilles de chat et un casque"><figcaption>Tenues : au choix, ou selon la saison</figcaption></figure>
   </div>
+
+  <h2>Mises à jour et réglages sans fil</h2>
+  <ol>
+    <li>Sur l'écran, page Système, touche « Page web » et scanne le QR code avec l'iPhone.</li>
+    <li>La page de réglages s'ouvre. Donne-lui le nom et le mot de passe de ton partage de connexion.</li>
+    <li>Ensuite, le bouton « Mise à jour » de l'écran installe la dernière version, sans ordinateur.</li>
+  </ol>
+
+  <h2>Appels et notifications</h2>
+  <p>À la première connexion, l'iPhone demande s'il peut partager les notifications : accepte. Si tu as refusé, ouvre Réglages, Bluetooth, le « i » à côté de Mirette, puis active « Partager les notifications système ».</p>
 
   <h2>Ajouter un micro</h2>
   <p>Avec un micro INMP441, les yeux, le spectre et les décibels suivent le vrai son. Branche-le écran éteint, puis choisis « Avec » dans Réglages, ligne Micro.</p>
   <div class="scroll"><table>
-    <tr><th>INMP441</th><th>CYD</th><th>JC3248W535</th></tr>
-    <tr><td>SCK</td><td>GPIO 22</td><td>GPIO 15</td></tr>
-    <tr><td>WS</td><td>GPIO 27</td><td>GPIO 16</td></tr>
-    <tr><td>SD</td><td>GPIO 35</td><td>GPIO 7</td></tr>
-    <tr><td>L/R et GND</td><td>GND</td><td>GND</td></tr>
-    <tr><td>VDD</td><td>3,3 V</td><td>3,3 V</td></tr>
+    <tr><th>INMP441</th><th>Écran</th></tr>
+    <tr><td>SCK</td><td>GPIO 15</td></tr>
+    <tr><td>WS</td><td>GPIO 16</td></tr>
+    <tr><td>SD</td><td>GPIO 7</td></tr>
+    <tr><td>L/R et GND</td><td>GND</td></tr>
+    <tr><td>VDD</td><td>3,3 V</td></tr>
   </table></div>
 
   <p style="margin-top:48px"><a href="https://github.com/poppnn/mirette">Code source sur GitHub</a></p>
 </main>
 <script>
-  function pick(manifest) {
-    document.querySelector("esp-web-install-button").setAttribute("manifest", manifest);
-    fetch(manifest, { cache: "no-store" }).then(r => r.json())
-      .then(m => { document.getElementById("version").textContent = "Version " + m.version; });
-  }
-  const screens = document.querySelectorAll('input[name="screen"]');
-  screens.forEach(s => s.addEventListener("change", () => pick(s.value)));
-  pick([...screens].find(s => s.checked).value);  // le navigateur peut avoir gardé l'autre choix
+  fetch("manifest.json", { cache: "no-store" }).then(r => r.json())
+    .then(m => { document.getElementById("version").textContent = "Version " + m.version; });
 </script>
 </body>
 </html>
