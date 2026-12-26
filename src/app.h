@@ -37,7 +37,8 @@ SystemInfo system_info();
 void brightness_show(int percent);
 int pref_get(const char *key, int fallback);  // réglages gardés à l'extinction
 void pref_set(const char *key, int value);
-float mic_db();                     // NAN tant qu'aucun micro n'est branché
+void mic_enable(bool on);
+bool mic_read(float *db, float *bands);  // AUDIO_BANDS niveaux ; false sans micro ou sans signal
 
 void ui_begin();
 int ui_page();

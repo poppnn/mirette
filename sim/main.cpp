@@ -7,6 +7,7 @@
 #include <map>
 #include <string>
 #include "../src/ams_protocol.h"
+#include "../src/audio.h"
 #include "../src/eyes.h"
 
 static const MediaState EMPTY = {false, false, 0, 0, 0, 0, -1, "", ""};
@@ -25,12 +26,39 @@ static int shown = 0;
 void brightness_show(int p) { shown = p; }
 int pref_get(const char *k, int d) { return prefs.count(k) ? prefs[k] : d; }
 void pref_set(const char *k, int v) { prefs[k] = v; }
-float mic_db() { return db; }
 
 static const char *const OUT = UI_WIDTH == 480 ? "sim/out/" : "sim/out_cyd/";
 LV_FONT_DECLARE(font_18)
 LV_FONT_DECLARE(font_32)
 static uint32_t now_ms = 0;
+static bool mic_wanted = false, music_heard = false;
+
+// Morceau de synthèse à 120 coups par minute : grosse caisse, basse, accords, charleston.
+static void fake_music(int32_t *out, uint32_t ms) {
+    for (int i = 0; i < AUDIO_BLOCK; i++) {
+        float t = ms / 1000.0f + i / (float)AUDIO_RATE, beat = fmodf(t, 0.5f), half = fmodf(t + 0.25f, 0.5f), turn = 2 * (float)M_PI;
+        float v = 0.5f * expf(-9 * beat) * sinf(turn * (60 * beat + 6 * (1 - expf(-20 * beat))));
+        v += 0.12f * expf(-3 * fmodf(t, 0.25f)) * sinf(turn * (int(t) % 2 ? 110 : 82) * t);
+        v += 0.05f * sinf(turn * (440 + 220 * (int(t * 4) % 3)) * t) * (0.5f + 0.5f * sinf(turn * t));
+        v += 0.06f * expf(-30 * half) * (rand() / (float)RAND_MAX - 0.5f);
+        out[i] = (int32_t)(v * 0.3f * 8388607) * 256;
+    }
+}
+
+void mic_enable(bool on) { mic_wanted = on; }
+bool mic_read(float *out_db, float *bands) {
+    static AudioAnalyzer analyzer;
+    static int32_t block[AUDIO_BLOCK];
+    if (!mic_wanted || (!music_heard && isnan(db))) return false;
+    memset(bands, 0, sizeof(float) * AUDIO_BANDS);
+    if (music_heard) {
+        fake_music(block, now_ms);
+        assert(analyzer.run(block));
+        memcpy(bands, analyzer.bands, sizeof(analyzer.bands));
+    }
+    *out_db = isnan(db) ? analyzer.db : db;
+    return true;
+}
 static uint16_t frame[UI_HEIGHT][UI_WIDTH];
 static lv_indev_data_t finger;
 
@@ -74,6 +102,21 @@ static void notify(uint8_t entity, uint8_t attribute, const char *text) {
     size_t n = strlen(text);
     memcpy(d + 3, text, n);
     ams_apply(media, d, n + 3, now_ms);
+}
+
+static void test_audio() {
+    static AudioAnalyzer a;
+    static int32_t block[AUDIO_BLOCK] = {};
+    assert(!a.run(block));  // fil débranché
+    auto loudest = [&](float hz) {
+        for (int i = 0; i < AUDIO_BLOCK; i++) block[i] = (int32_t)(0.0709f * 8388607 * sinf(2 * (float)M_PI * hz * i / AUDIO_RATE)) * 256;
+        assert(a.run(block));
+        int best = 0;
+        for (int b = 1; b < AUDIO_BANDS; b++) if (a.bands[b] > a.bands[best]) best = b;
+        return best;
+    };
+    assert(loudest(100) <= 3 && abs(loudest(1000) - 11) <= 1 && loudest(6000) >= 18);
+    assert(fabsf(a.db - 94) < 0.5f);  // -26 dBFS = 94 dB pour l'INMP441
 }
 
 static void test_protocol() {
@@ -145,13 +188,17 @@ static void film(int accent, int eyes) {
     record(2600, "neutre");
     touch();
     record(1800, "content");
-    media.playing = true;
-    record(4000, "danse");
-    media.playing = false;
+    mic_wanted = music_heard = media.playing = true;
+    record(6000, "danse");
+    record(125, "danse_b");
+    media.playing = music_heard = false;
+    db = 60;
+    record(1200, "tmp");
     db = 95;
-    record(1000, "surpris");
+    record(900, "surpris");
     db = NAN;
-    record(1500, "tmp");
+    mic_wanted = false;
+    record(900, "tmp");
     for (int i = 0; i < 4; i++) touch();
     record(1500, "boude");
     run(64000);
@@ -161,6 +208,7 @@ static void film(int accent, int eyes) {
 
 int main(int argc, char **argv) {
     test_protocol();
+    test_audio();
     media = EMPTY;
 
     lv_init();
@@ -231,10 +279,12 @@ int main(int argc, char **argv) {
     capture("2_spectre");
     next();
     capture("3_decibels");
+    mic_wanted = true;
     db = 72;
-    run(300);
+    run(600);
     capture("3_decibels_72");
     db = NAN;
+    mic_wanted = false;
 
     next();
     capture("4_compagnon_danse");
@@ -254,21 +304,33 @@ int main(int argc, char **argv) {
     assert(ui_mood() == MOOD_GRUMPY);
     capture("4_compagnon_boude");
     run(3000);
+    mic_wanted = true;
+    db = 60;
+    run(3000);
     db = 95;
-    run(700);
+    run(300);
+    assert(ui_mood() == MOOD_SURPRISED);
     capture("4_compagnon_surpris");
+    run(9000);
+    assert(ui_mood() != MOOD_SURPRISED);  // un bruit fort qui dure ne surprend plus
     db = NAN;
+    mic_wanted = false;
     run(70000);
     capture("4_compagnon_dort");
 
     next();
     capture("5_reglages");
     assert(shown == 80);
-    drag(320, 261, 250, 261);
+    drag(320, 195, 250, 195);
     assert(prefs["lum"] < 60 && shown == prefs["lum"] && ui_page() == 4);
-    tap(222, 60);
+    tap(222, 46);
     assert(prefs["accent"] == 1);
-    tap(295, 160);
+    tap(295, 120);
+    tap(295, 268);
+    assert(prefs["micro"] == 1 && mic_wanted);
+    tap(197, 268);
+    assert(prefs["micro"] == 0 && !mic_wanted);
+   
     assert(prefs["yeux"] == 1);
     capture("5_reglages_ocean");
 

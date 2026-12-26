@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tableau de bord : installer le firmware</title>
-<meta name="description" content="Installe le tableau de bord de voiture sur un écran JC3248W535 ou CYD depuis le navigateur.">
+<title>Mirette : installer le firmware</title>
+<meta name="description" content="Installe Mirette, le tableau de bord de voiture qui te regarde, sur un écran JC3248W535 ou CYD depuis le navigateur.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230b0b0f'/><rect x='5' y='9' width='9' height='14' rx='4' fill='%23ff7a45'/><rect x='18' y='9' width='9' height='14' rx='4' fill='%23ff7a45'/></svg>">
 <script type="module" src="https://unpkg.com/esp-web-tools@10.1.0/dist/web/install-button.js?module"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -33,6 +33,10 @@
   button:hover { filter:brightness(1.1); }
   button:active { opacity:.7; }
   button:focus-visible, a:focus-visible { outline:3px solid var(--text); outline-offset:3px; }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; }
+  th, td { padding:10px 28px 10px 0; text-align:left; border-bottom:1px solid var(--surface); }
+  th { color:var(--muted); font-size:15px; font-weight:500; }
   fieldset { border:0; margin:20px 0 0; padding:0; display:flex; flex-wrap:wrap; gap:10px; }
   legend { padding:0; margin-bottom:8px; color:var(--muted); font-size:15px; }
   fieldset label { position:relative; cursor:pointer; }
@@ -49,8 +53,8 @@
 <main>
   <div class="top">
     <div>
-      <h1>Tableau de bord</h1>
-      <p>La musique de l'iPhone, un spectre, un décibelmètre et un petit compagnon, sur un écran tactile ESP32.</p>
+      <h1>Mirette</h1>
+      <p>Le tableau de bord de voiture qui a des yeux. Il affiche la musique de l'iPhone et danse avec elle.</p>
       <fieldset>
         <legend>Ton écran</legend>
         <label><input type="radio" name="screen" value="manifest.json" checked><span>JC3248W535<small>3,5 pouces, 480×320</small></span></label>
@@ -71,23 +75,34 @@
     <li>Choisis ton écran ci-dessus, puis branche-le à l'ordinateur en USB, avec un câble qui transmet les données.</li>
     <li>Clique sur « Installer sur l'écran » et choisis le port série de l'écran.</li>
     <li>Pour une mise à jour, laisse « Erase device » décoché : la luminosité et l'iPhone appairé sont conservés.</li>
-    <li>Sur l'iPhone, ouvre Réglages, puis Bluetooth, choisis « Tableau de bord » et accepte l'appairage.</li>
+    <li>Sur l'iPhone, ouvre Réglages, puis Bluetooth, choisis « Mirette » et accepte l'appairage.</li>
   </ol>
   <p class="muted" style="margin-top:14px"><strong>CYD, couleurs en négatif ?</strong> Appuie une fois sur le bouton BOOT de la carte : le choix est retenu.</p>
   <p class="muted"><strong>CYD, aucun port ou installation bloquée ?</strong> Installe le pilote USB CH340, puis maintiens BOOT pendant que l'installation démarre.</p>
   <p class="muted"><strong>JC3248W535, aucun port ?</strong> Maintiens le bouton BOOT de la carte, appuie une fois sur RESET, relâche BOOT, puis réessaie. Après l'installation, appuie sur RESET.</p>
   <p class="muted">Pour ajouter un autre iPhone, éteins et rallume l'écran : un nouveau téléphone n'est accepté que pendant les 2 premières minutes.</p>
-  <p class="muted"><strong>Après « Oublier l'iPhone » sur l'écran,</strong> oublie aussi « Tableau de bord » dans Réglages, puis Bluetooth, sur l'iPhone. Sinon il refuse de se reconnecter.</p>
+  <p class="muted"><strong>Après « Oublier l'iPhone » sur l'écran,</strong> oublie aussi « Mirette » dans Réglages, puis Bluetooth, sur l'iPhone. Sinon il refuse de se reconnecter.</p>
   <p class="muted"><strong>Écran noir après l'installation ?</strong> Clique encore sur « Installer sur l'écran », choisis le port, puis « Logs &amp; Console » : la cause y est écrite.</p>
 
   <h2>Les autres pages</h2>
   <p>Glisse vers le haut ou vers le bas pour changer de page. Elles tournent en boucle.</p>
   <div class="shots">
-    <figure><img loading="lazy" src="img/2_spectre.png" width="480" height="320" alt="Vingt barres orange et rose de hauteurs différentes"><figcaption>Spectre : animation simulée en attendant le micro</figcaption></figure>
-    <figure><img loading="lazy" src="img/3_decibels.png" width="480" height="320" alt="Cadran de 30 à 120 décibels, sans mesure"><figcaption>Décibels : prête, le micro reste à brancher</figcaption></figure>
-    <figure><img loading="lazy" src="img/compagnon.gif" width="480" height="320" alt="Deux grands yeux animés qui changent d'humeur"><figcaption>Compagnon : il sourit, danse, boude et s'endort</figcaption></figure>
-    <figure><img loading="lazy" src="img/5_reglages.png" width="480" height="320" alt="Choix de la couleur, du style des yeux et de la luminosité"><figcaption>Réglages : couleur, yeux et luminosité</figcaption></figure>
+    <figure><img loading="lazy" src="img/2_spectre.png" width="480" height="320" alt="Vingt barres orange et rose de hauteurs différentes"><figcaption>Spectre : en direct avec un micro, simulé sans</figcaption></figure>
+    <figure><img loading="lazy" src="img/3_decibels.png" width="480" height="320" alt="Cadran de 30 à 120 décibels, indiquant 72"><figcaption>Décibels : demande un micro</figcaption></figure>
+    <figure><img loading="lazy" src="img/compagnon.gif" width="480" height="320" alt="Deux grands yeux animés qui changent d'humeur"><figcaption>Compagnon : il danse, a des cœurs dans les yeux, boude et s'endort</figcaption></figure>
+    <figure><img loading="lazy" src="img/5_reglages.png" width="480" height="320" alt="Choix de la couleur, du style des yeux, de la luminosité et du micro"><figcaption>Réglages : couleur, yeux, luminosité et micro</figcaption></figure>
   </div>
+
+  <h2>Ajouter un micro</h2>
+  <p>Avec un micro INMP441, les yeux, le spectre et les décibels suivent le vrai son. Branche-le écran éteint, puis choisis « Avec » dans Réglages, ligne Micro.</p>
+  <div class="scroll"><table>
+    <tr><th>INMP441</th><th>CYD</th><th>JC3248W535</th></tr>
+    <tr><td>SCK</td><td>GPIO 22</td><td>GPIO 15</td></tr>
+    <tr><td>WS</td><td>GPIO 27</td><td>GPIO 16</td></tr>
+    <tr><td>SD</td><td>GPIO 35</td><td>GPIO 7</td></tr>
+    <tr><td>L/R et GND</td><td>GND</td><td>GND</td></tr>
+    <tr><td>VDD</td><td>3,3 V</td><td>3,3 V</td></tr>
+  </table></div>
 
   <p style="margin-top:48px"><a href="https://github.com/poppnn/car-dashboard-s3">Code source sur GitHub</a></p>
 </main>

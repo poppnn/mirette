@@ -21,8 +21,6 @@ SystemInfo system_info() {
     return {ESP.getFreeHeap(), ESP.getFreePsram(), temp, millis() / 1000};
 }
 
-float mic_db() { return NAN; }
-
 static void halt(const char *message) {
     for (;; delay(1000)) Serial.println(message);
 }

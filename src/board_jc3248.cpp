@@ -4,7 +4,7 @@
 #include "app.h"
 #include "board.h"
 
-const int BOARD_BACKLIGHT = 1;
+const int BOARD_BACKLIGHT = 1, BOARD_MIC_SCK = 15, BOARD_MIC_WS = 16, BOARD_MIC_SD = 7;  // connecteur P2
 static const int PIN_TOUCH_SDA = 4, PIN_TOUCH_SCL = 8;
 static const uint8_t TOUCH_ADDR = 0x3B;
 

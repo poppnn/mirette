@@ -1,6 +1,6 @@
-# Tableau de bord
+# Mirette
 
-Tableau de bord de voiture pour deux écrans tactiles :
+Tableau de bord de voiture avec des yeux, pour deux écrans tactiles :
 
 - **JC3248W535** : 3,5 pouces, ESP32-S3, 480×320, capacitif (`env:ecran`)
 - **CYD ESP32-2432S028** : 2,8 pouces, ESP32, 320×240, résistif (`env:cyd`). Couleurs en négatif : appuyer une fois sur BOOT.
@@ -12,14 +12,26 @@ Tableau de bord de voiture pour deux écrans tactiles :
 Six pages en boucle, par glissement vertical :
 
 1. **Musique** : titre, artiste, pause, piste, volume. Télécommande l'iPhone en Bluetooth LE (Apple Media Service), le son ne passe pas par l'écran.
-2. **Spectre** : animation simulée tant qu'il n'y a pas de micro.
-3. **Décibels** : prête, renvoie « Micro non branché » tant que `mic_db()` (`src/main.cpp`) n'est pas écrite.
-4. **Compagnon** : deux yeux, trois styles. Content quand on le touche, boude si on insiste, danse avec la musique, s'endort au calme, sursaute au bruit (avec un micro).
+2. **Spectre** : 20 bandes en direct du micro, ou une animation simulée sans micro.
+3. **Décibels** : niveau et maximum, avec un micro.
+4. **Compagnon** : deux yeux, trois styles. Content quand on le touche, boude si on insiste, danse avec la musique, s'endort au calme, sursaute à un bruit soudain (avec un micro). L'intérieur des yeux s'anime : reflets, barres de son, ondes, cœurs, spirales.
 
    ![Compagnon](docs/img/compagnon.gif)
 
-5. **Réglages** : couleur (les 6 accents du M5Dial Music), style des yeux, luminosité.
+5. **Réglages** : couleur (les 6 accents du M5Dial Music), style des yeux, luminosité, micro.
 6. **Système** : état de l'iPhone, température, mémoire, version, oubli de l'iPhone (à oublier aussi dans les réglages Bluetooth de l'iPhone).
+
+## Micro (option)
+
+Sans micro, l'écran ne connaît que le titre et la lecture : l'iPhone n'envoie pas le son en Bluetooth LE. Avec un INMP441, tout suit le vrai son. L'activer dans Réglages > Micro.
+
+| INMP441 | CYD | JC3248W535 |
+|---|---|---|
+| SCK | GPIO 22 | GPIO 15 |
+| WS | GPIO 27 | GPIO 16 |
+| SD | GPIO 35 | GPIO 7 |
+| L/R, GND | GND | GND |
+| VDD | 3,3 V | 3,3 V |
 
 ## Développer
 

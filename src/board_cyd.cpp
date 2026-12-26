@@ -4,7 +4,7 @@
 #include "app.h"
 #include "board.h"
 
-const int BOARD_BACKLIGHT = 21;
+const int BOARD_BACKLIGHT = 21, BOARD_MIC_SCK = 22, BOARD_MIC_WS = 27, BOARD_MIC_SD = 35;
 static const int PIN_TOUCH_CS = 33, PIN_BOOT = 0;
 
 static Arduino_DataBus *bus = new Arduino_ESP32SPI(2, 15, 14, 13, 12, HSPI);

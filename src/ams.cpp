@@ -130,7 +130,7 @@ static void media_task(void *) {
 
 void media_begin() {
     commands = xQueueCreate(8, sizeof(uint8_t));
-    NimBLEDevice::init("Tableau de bord");
+    NimBLEDevice::init("Mirette");
     NimBLEDevice::setMTU(247);
     NimBLEDevice::setSecurityAuth(true, false, true);
     NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
@@ -148,7 +148,7 @@ void media_begin() {
     adv.addData(solicit, sizeof(solicit));
     adv.setAppearance(0x0180);  // télécommande
     NimBLEAdvertisementData scan;
-    scan.setName("Tableau de bord");
+    scan.setName("Mirette");
 
     NimBLEAdvertising *advertising = NimBLEDevice::getAdvertising();
     advertising->setAdvertisementData(adv);

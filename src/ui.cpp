@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "app.h"
+#include "audio.h"
 #include "eyes.h"
 
 #ifndef FW_VERSION  // fourni par la compilation GitHub
@@ -49,7 +50,7 @@ static lv_obj_t *pages[PAGE_COUNT], *dots[PAGE_COUNT];
 static int page = MUSIC;
 static MediaState media;
 
-static int accent, eye_style, brightness;
+static int accent, eye_style, mic_on, brightness;
 static lv_color_t accent_a, accent_b;
 static lv_style_t style_fill, style_accent_text;                 // suivent l'accent choisi
 
@@ -355,7 +356,7 @@ static void update_music(uint32_t now) {
     if (!media.connected) {
         set_text(music_caption, "AUCUN TÉLÉPHONE");
         set_text(title_label, "En attente de l'iPhone");
-        set_text(artist_label, "Réglages > Bluetooth > Tableau de bord");
+        set_text(artist_label, "Réglages > Bluetooth > Mirette");
     } else {
         set_text(music_caption, media.playing ? "EN LECTURE" : "EN PAUSE");
         set_text(title_label, media.title[0] ? media.title : "Aucune musique");
@@ -385,35 +386,54 @@ static void update_music(uint32_t now) {
     }
 }
 
-// ---------- Spectre ----------
+// ---------- Son ----------
 
-static const int BANDS = 20, BAR_W = 12, BAR_STEP = 20, BAR_MAX = 208, BAR_BASE = 268;
-static lv_obj_t *bars[BANDS], *peaks[BANDS];
-static float levels[BANDS], peak_levels[BANDS];
+static float levels[AUDIO_BANDS];  // niveaux lissés, partagés par le spectre et les yeux
+static float sound_db = NAN, pulse;  // pulse : 1 sur un coup de grave, puis retombe
+static bool hearing;
 
-static void build_spectrum(lv_obj_t *p) {
-    caption(p, 18, "SPECTRE");
-    for (int i = 0; i < BANDS; i++) {
-        int x = 44 + i * BAR_STEP;
-        bars[i] = accent_box(p, x, BAR_BASE - BAR_W, BAR_W, BAR_W, BAR_W / 2);
-        peaks[i] = box(p, x + 3, BAR_BASE - BAR_W - 12, 6, 6, INK, LV_RADIUS_CIRCLE);
-    }
-    label(p, 40, 282, 400, LV_TEXT_ALIGN_CENTER, &font_18, INK3, "Animation simulée, sans micro");
-}
-
-// shortcut: spectre inventé, à remplacer par une FFT quand le micro sera branché.
+// Sans micro : l'iPhone n'envoie pas le son, on invente un rythme pendant la lecture.
 static float simulated_level(int band, uint32_t now) {
     if (!media.playing) return 0;
-    float t = now / 1000.0f, low = 1 - band / (float)BANDS;
+    float t = now / 1000.0f, low = 1 - band / (float)AUDIO_BANDS;
     float beat = expf(-6 * fmodf(t, 0.5f)) * low * low;
     float wave = 0.5f + 0.5f * sinf(t * (2.1f + band * 0.37f) + band * 1.7f);
     return LV_MIN(1.0f, 0.10f + 0.55f * beat + 0.45f * wave * (0.4f + 0.6f * low));
 }
 
-static void update_spectrum(uint32_t now) {
-    for (int i = 0; i < BANDS; i++) {
-        float target = simulated_level(i, now);
-        levels[i] += (target - levels[i]) * (target > levels[i] ? 0.6f : 0.2f);
+static void update_sound(uint32_t now) {
+    static float bass_average;
+    float raw[AUDIO_BANDS];
+    hearing = mic_read(&sound_db, raw);
+    if (!hearing) {
+        sound_db = NAN;
+        for (int i = 0; i < AUDIO_BANDS; i++) raw[i] = simulated_level(i, now);
+    }
+    float bass = (raw[0] + raw[1] + raw[2] + raw[3]) / 4;
+    pulse = LV_MAX(pulse * 0.82f, LV_CLAMP(0.0f, (bass - bass_average) * 2.4f, 1.0f));
+    bass_average += (bass - bass_average) * 0.06f;
+    for (int i = 0; i < AUDIO_BANDS; i++) levels[i] += (raw[i] - levels[i]) * (raw[i] > levels[i] ? 0.6f : 0.2f);
+}
+
+// ---------- Spectre ----------
+
+static const int BAR_W = 12, BAR_STEP = 20, BAR_MAX = 208, BAR_BASE = 268;
+static lv_obj_t *bars[AUDIO_BANDS], *peaks[AUDIO_BANDS], *spectrum_note;
+static float peak_levels[AUDIO_BANDS];
+
+static void build_spectrum(lv_obj_t *p) {
+    caption(p, 18, "SPECTRE");
+    for (int i = 0; i < AUDIO_BANDS; i++) {
+        int x = 44 + i * BAR_STEP;
+        bars[i] = accent_box(p, x, BAR_BASE - BAR_W, BAR_W, BAR_W, BAR_W / 2);
+        peaks[i] = box(p, x + 3, BAR_BASE - BAR_W - 12, 6, 6, INK, LV_RADIUS_CIRCLE);
+    }
+    spectrum_note = label(p, 40, 282, 400, LV_TEXT_ALIGN_CENTER, &font_18, INK3, "");
+}
+
+static void update_spectrum() {
+    set_text(spectrum_note, hearing ? "En direct du micro" : "Animation simulée, sans micro");
+    for (int i = 0; i < AUDIO_BANDS; i++) {
         peak_levels[i] = LV_MAX(levels[i], peak_levels[i] - 0.012f);
         int h = BAR_W + (int)(levels[i] * (BAR_MAX - BAR_W));
         lv_obj_set_height(bars[i], S(BAR_BASE) - S(BAR_BASE - h));
@@ -439,7 +459,12 @@ static void build_decibels(lv_obj_t *p) {
 }
 
 static void update_decibels(float db) {
-    if (isnan(db)) return;
+    if (isnan(db)) {
+        set_text(db_value, "--");
+        set_text(db_note, "Micro non branché");
+        ring_set(db_ring, 0);
+        return;
+    }
     db_peak = LV_MAX(db_peak, db);
     char text[32];
     snprintf(text, sizeof(text), "%d", (int)lroundf(db));
@@ -452,13 +477,17 @@ static void update_decibels(float db) {
 
 // ---------- Compagnon ----------
 
-static const int EYES_X = 40, EYES_Y = 50, EYES_W = 400, EYES_H = 220;
+static const int EYES_X = 20, EYES_Y = 30, EYES_W = 440, EYES_H = 260;
 static const uint32_t NAP_AFTER_MS = 60000;
 static lv_obj_t *eyes_obj;
 static Painted eyes_image;
 static Eye eyes[2];
 static Mood mood = MOOD_NEUTRAL, reaction = MOOD_NEUTRAL;
 static uint32_t reaction_until = 0, next_blink = 2000, next_look = 1500, next_whim = 9000, last_event = 0;
+// L'effet intérieur suit l'humeur. Avec des pupilles, la musique y fait des ondes plutôt que des barres.
+static const EyeEffect EFFECTS[MOODS] = {FX_SHEEN, FX_HEART, FX_RIPPLE, FX_SHEEN, FX_SPIRAL, FX_NONE, FX_BARS};
+static EyeEffect effect = FX_NONE;
+static float effect_amount;
 static uint32_t last_pet = 0;
 static int pets = 0;
 static Face face = FACES[MOOD_NEUTRAL];
@@ -518,7 +547,7 @@ static void choose_mood(uint32_t now) {
 static void update_companion(uint32_t now) {
     choose_mood(now);
     if (now > next_look) {
-        goal_x = (float)lv_rand(0, 100) - 50;
+        goal_x = (float)lv_rand(0, 72) - 36;
         goal_y = (float)lv_rand(0, 36) - 18;
         next_look = now + lv_rand(900, 3500);
     }
@@ -534,25 +563,40 @@ static void update_companion(uint32_t now) {
     if (now > next_blink + 130) next_blink = now + lv_rand(1800, 5000);
     openness += ((blinking ? 0.05f : 1.0f) - openness) * 0.55f;
 
+    EyeEffect wished = mood == MOOD_DANCE && eye_style == EYES_PUPIL ? FX_RIPPLE : EFFECTS[mood];
+    if (wished != effect) effect_amount -= 0.2f;  // l'ancien effet s'efface avant le nouveau
+    if (effect_amount <= 0) effect = wished;
+    if (wished == effect) effect_amount = LV_MIN(1.0f, effect_amount + 0.2f);
+
+    float energy = 0;
+    for (float level : levels) energy += level / AUDIO_BANDS;
+    bool dancing = mood == MOOD_DANCE;
     float beat = now / 1000.0f * 2 * (float)M_PI;
-    float sway = mood == MOOD_DANCE ? sinf(beat) : 0;
+    float sway = dancing ? sinf(beat * 0.5f) * LV_MIN(1.0f, 0.3f + energy) : 0, bump = dancing ? pulse : 0;
     float breath = mood == MOOD_SLEEPY ? 5 * sinf(beat * 0.25f) : 0;
     const EyeShape &shape = EYE_SHAPES[eye_style];
     for (int i = 0; i < 2; i++) {
         Eye &e = eyes[i];
         float side = i ? 1 : -1, scale = 1 + side * face.uneven;
         e.side = (int)side;
-        e.w = shape.w * face.width * scale;
-        e.h = LV_MAX(8.0f, shape.h * face.height * scale * openness);
+        e.w = shape.w * face.width * scale * (1 + 0.06f * bump);
+        e.h = LV_MAX(8.0f, shape.h * face.height * scale * openness * (1 + 0.16f * bump));
         e.r = shape.r * scale * LV_MAX(face.width, face.height);
-        e.cx = EYES_W / 2 + side * 72 + look_x + sway * 14;
-        e.cy = EYES_H / 2 + look_y - side * sway * 9 + breath;
+        e.cx = EYES_W / 2 + side * 84 + look_x + sway * 12;
+        e.cy = EYES_H / 2 + look_y - side * sway * 9 + breath - 10 * bump;
         e.lid = face.lid;
         e.tilt = face.tilt;
         e.cheek = face.cheek;
-        e.pupil_r = eye_style == EYES_PUPIL ? 27 * scale : 0;
+        e.pupil_r = eye_style == EYES_PUPIL && effect != FX_HEART && effect != FX_SPIRAL ? 30 * scale * (1 + 0.5f * bump) : 0;
         e.pupil_x = look_x * 0.42f;
         e.pupil_y = look_y * 0.7f + face.lid * 26 - face.cheek * 26;
+        e.effect = effect;
+        e.amount = LV_CLAMP(0.0f, effect_amount, 1.0f);
+        e.time = now % 600000 / 1000.0f;
+        for (int b = 0; b < EYE_BARS; b++) {  // les graves au milieu du visage, les aigus vers l'extérieur
+            const float *group = levels + (i ? b : EYE_BARS - 1 - b) * (AUDIO_BANDS / EYE_BARS);
+            e.bars[b] = LV_MIN(0.96f, 0.12f + 1.2f * (group[0] + group[1] + group[2] + group[3]) / 4);
+        }
         for (float *v : {&e.cx, &e.cy, &e.w, &e.h, &e.r, &e.pupil_x, &e.pupil_y, &e.pupil_r}) *v *= SCALE;
     }
     lv_obj_invalidate(eyes_obj);
@@ -561,14 +605,19 @@ static void update_companion(uint32_t now) {
 // ---------- Réglages ----------
 
 static const int OPT_X = 150;
-static lv_obj_t *accent_marks[ACCENT_COUNT], *eye_buttons[EYE_STYLES], *brightness_slider, *brightness_label;
+static lv_obj_t *accent_marks[ACCENT_COUNT], *eye_buttons[EYE_STYLES], *mic_buttons[2], *brightness_slider, *brightness_label;
+
+static void show_choice(lv_obj_t *const *buttons, int count, int chosen) {
+    for (int i = 0; i < count; i++) {
+        lv_obj_set_style_border_color(buttons[i], i == chosen ? INK : HAIRLINE, 0);
+        lv_obj_set_style_border_width(buttons[i], i == chosen ? S(3) : 1, 0);
+    }
+}
 
 static void show_choices() {
     for (int i = 0; i < ACCENT_COUNT; i++) lv_obj_set_style_border_opa(accent_marks[i], i == accent ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
-    for (int i = 0; i < EYE_STYLES; i++) {
-        lv_obj_set_style_border_color(eye_buttons[i], i == eye_style ? INK : HAIRLINE, 0);
-        lv_obj_set_style_border_width(eye_buttons[i], i == eye_style ? S(3) : 1, 0);
-    }
+    show_choice(eye_buttons, EYE_STYLES, eye_style);
+    show_choice(mic_buttons, 2, mic_on);
 }
 
 static void on_accent(lv_event_t *e) {
@@ -581,6 +630,13 @@ static void on_accent(lv_event_t *e) {
 static void on_eyes(lv_event_t *e) {
     eye_style = (int)(intptr_t)lv_event_get_user_data(e);
     pref_set("yeux", eye_style);
+    show_choices();
+}
+
+static void on_mic(lv_event_t *e) {
+    mic_on = (int)(intptr_t)lv_event_get_user_data(e);
+    pref_set("micro", mic_on);
+    mic_enable(mic_on);
     show_choices();
 }
 
@@ -604,11 +660,11 @@ static void on_brightness(lv_event_t *e) {
 }
 
 static void build_settings(lv_obj_t *p) {
-    const char *names[] = {"Couleur", "Yeux", "Luminosité"};
-    for (int i = 0; i < 3; i++) label(p, 24, 48 + i * 100, 120, LV_TEXT_ALIGN_LEFT, &font_18, INK2, names[i]);
+    const char *names[] = {"Couleur", "Yeux", "Luminosité", "Micro"};
+    for (int i = 0; i < 4; i++) label(p, 24, 34 + i * 74, 120, LV_TEXT_ALIGN_LEFT, &font_18, INK2, names[i]);
 
     for (int i = 0; i < ACCENT_COUNT; i++) {
-        lv_obj_t *mark = accent_marks[i] = box(p, OPT_X + i * 49, 37, 46, 46, GROUND, LV_RADIUS_CIRCLE);
+        lv_obj_t *mark = accent_marks[i] = box(p, OPT_X + i * 49, 23, 46, 46, GROUND, LV_RADIUS_CIRCLE);
         lv_obj_set_style_bg_opa(mark, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_color(mark, INK, 0);
         lv_obj_set_style_border_width(mark, S(3), 0);
@@ -620,22 +676,27 @@ static void build_settings(lv_obj_t *p) {
     }
 
     for (int i = 0; i < EYE_STYLES; i++) {
-        lv_obj_t *b = eye_buttons[i] = pill(p, OPT_X + i * 98, 132, 92, 56);
+        lv_obj_t *b = eye_buttons[i] = pill(p, OPT_X + i * 98, 92, 92, 56);
         make_button(b, on_eyes, LV_EVENT_CLICKED, i);
         const EyeShape &s = EYE_SHAPES[i];
         for (int side = -1; side <= 1; side += 2) {
-            lv_obj_t *eye = accent_box(b, 0, 0, (int)(s.w / 4.6f), (int)(s.h / 4.6f), (int)(s.r / 4.6f));
+            lv_obj_t *eye = accent_box(b, 0, 0, (int)(s.w / 5.4f), (int)(s.h / 5.4f), (int)(s.r / 5.4f));
             lv_obj_align(eye, LV_ALIGN_CENTER, S(side * 16), 0);
             if (i == EYES_PUPIL) lv_obj_center(box(eye, 0, 0, 11, 11, GROUND, LV_RADIUS_CIRCLE));
         }
     }
 
-    brightness_slider = slider(p, OPT_X + 8, 256, 206, 5, 100);
-    brightness_label = label(p, 380, 248, 62, LV_TEXT_ALIGN_RIGHT, &font_18, INK, "");
+    brightness_slider = slider(p, OPT_X + 8, 190, 206, 5, 100);
+    brightness_label = label(p, 380, 182, 62, LV_TEXT_ALIGN_RIGHT, &font_18, INK, "");
     lv_slider_set_value(brightness_slider, brightness, LV_ANIM_OFF);
     show_brightness(brightness);
     lv_obj_add_event_cb(brightness_slider, on_brightness, LV_EVENT_ALL, nullptr);
 
+    for (int i = 0; i < 2; i++) {
+        lv_obj_t *b = mic_buttons[i] = pill(p, OPT_X + i * 98, 240, 92, 56);
+        make_button(b, on_mic, LV_EVENT_CLICKED, i);
+        lv_obj_center(label(b, 0, 0, 80, LV_TEXT_ALIGN_CENTER, &font_18, INK, i ? "Avec" : "Sans"));
+    }
     show_choices();
 }
 
@@ -700,26 +761,33 @@ static void on_gesture(lv_event_t *) {
 
 static void tick_fast(lv_timer_t *) {
     uint32_t now = lv_tick_get();
-    if (page == SPECTRUM) update_spectrum(now);
+    update_sound(now);
+    if (page == SPECTRUM) update_spectrum();
     if (page == COMPANION) update_companion(now);
 }
 
 static void tick_slow(lv_timer_t *) {
     bool was_connected = media.connected;
+    char old_title[sizeof(media.title)];
+    strcpy(old_title, media.title);
     media = media_get();
     uint32_t now = lv_tick_get();  // après media_get(), sinon now - media.stamp peut être négatif
     if (media.connected && !was_connected) react(MOOD_HAPPY, 3000);
     if (media.playing) last_event = now;
-    float db = mic_db();
-    if (db >= DB_LOUD) react(MOOD_SURPRISED, 800);
+    if (old_title[0] && media.title[0] && strcmp(old_title, media.title) != 0) react(MOOD_SURPRISED, 700);
+    static float usual_db = NAN;  // un bruit soudain le surprend, pas une musique forte
+    if (sound_db >= DB_LOUD && sound_db > usual_db + 15) react(MOOD_SURPRISED, 800);
+    usual_db = isnan(usual_db) || isnan(sound_db) ? sound_db : usual_db + (sound_db - usual_db) * 0.1f;
     update_music(now);
-    update_decibels(db);
+    update_decibels(sound_db);
     if (page == SYSTEM) update_system();
 }
 
 void ui_begin() {
     accent = LV_CLAMP(0, pref_get("accent", 0), ACCENT_COUNT - 1);
     eye_style = LV_CLAMP(0, pref_get("yeux", EYES_CAPSULE), EYE_STYLES - 1);
+    mic_on = pref_get("micro", 0) != 0;
+    mic_enable(mic_on);
     brightness = LV_CLAMP(5, pref_get("lum", 80), 100);
     lv_style_init(&style_fill);
     lv_style_init(&style_accent_text);
