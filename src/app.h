@@ -58,9 +58,11 @@ struct SystemInfo {
     uint32_t free_psram;
     float chip_temp;
     uint32_t uptime_s;
+    uint32_t cpu_mhz;
 };
 
 SystemInfo system_info();
+uint32_t frames_shown();  // images envoyées à l'écran depuis le démarrage
 void brightness_show(int percent);
 void mic_enable(bool on);
 bool mic_read(float *db, float *bands);  // AUDIO_BANDS niveaux ; false sans micro ou sans signal

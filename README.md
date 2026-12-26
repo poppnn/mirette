@@ -42,6 +42,8 @@ Sans micro, l'écran ne connaît que le titre et la lecture : l'iPhone n'envoie 
 | `pio run -t upload` | compile et flashe l'écran |
 | `pio run -e sim` puis `.pio/build/sim/program` | teste l'interface sur PC et écrit des captures dans `sim/out/` (dossier à créer) |
 
+Affichage : le cœur 1 dessine dans une image en PSRAM pendant que le cœur 0 envoie la précédente par DMA (`src/board_jc3248.cpp`). La page Système montre les images par seconde du dernier glissement et des yeux.
+
 Chaque push sur `main` lance les tests, compile et publie le web flasher.
 
 Les titres peuvent être en alphabet latin, grec, cyrillique ou en japonais. Un caractère absent (emoji, arabe, coréen...) n'est pas affiché.

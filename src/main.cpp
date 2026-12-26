@@ -14,7 +14,7 @@ int pref_get(const char *key, int fallback) { return prefs.getInt(key, fallback)
 void pref_set(const char *key, int value) { prefs.putInt(key, value); }
 
 SystemInfo system_info() {
-    return {ESP.getFreeHeap(), ESP.getFreePsram(), temperatureRead(), millis() / 1000};
+    return {ESP.getFreeHeap(), ESP.getFreePsram(), temperatureRead(), millis() / 1000, getCpuFrequencyMhz()};
 }
 
 static void halt(const char *message) {
@@ -32,13 +32,15 @@ void setup() {
 
     lv_init();
     lv_tick_set_cb([]() -> uint32_t { return millis(); });
-    const size_t buffer_size = UI_WIDTH * 40 * 2;
-    void *buffer = heap_caps_malloc(buffer_size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (!buffer) halt("Memoire insuffisante");
+    // Deux images entières : l'une part à l'écran pendant que LVGL dessine dans l'autre.
+    const size_t buffer_size = UI_WIDTH * UI_HEIGHT * 2;
+    void *buffers[2];
+    for (void *&b : buffers)
+        if (!(b = heap_caps_aligned_calloc(32, 1, buffer_size, MALLOC_CAP_SPIRAM))) halt("Memoire insuffisante");
     lv_display_t *display = lv_display_create(UI_WIDTH, UI_HEIGHT);
-    lv_display_set_buffers(display, buffer, nullptr, buffer_size, LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, [](lv_display_t *d, const lv_area_t *a, uint8_t *pixels) {
-        board_draw(a->x1, a->y1, lv_area_get_width(a), lv_area_get_height(a), (uint16_t *)pixels, lv_display_flush_is_last(d));
+    lv_display_set_buffers(display, buffers[0], buffers[1], buffer_size, LV_DISPLAY_RENDER_MODE_DIRECT);
+    lv_display_set_flush_cb(display, [](lv_display_t *d, const lv_area_t *, uint8_t *pixels) {
+        if (lv_display_flush_is_last(d)) board_show((const uint16_t *)pixels);
         lv_display_flush_ready(d);
     });
     lv_indev_t *touch = lv_indev_create();
@@ -67,5 +69,5 @@ void setup() {
 
 void loop() {
     lv_timer_handler();
-    delay(2);
+    delay(1);
 }

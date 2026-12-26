@@ -25,7 +25,7 @@ MediaState media_get() { return media; }
 void media_command(MediaCommand c) { last_command = c; }
 void media_set_volume(float v) { media.volume = v; }
 void media_forget() { forgotten++; }
-SystemInfo system_info() { return {182 * 1024, 7600 * 1024, 47, 5025}; }
+SystemInfo system_info() { return {182 * 1024, 7600 * 1024, 47, 5025, 240}; }
 static PhoneState phone = {};
 static int answered = -1, net_mode = -1;
 static ClockTime clock_value = {};
@@ -82,6 +82,8 @@ bool mic_read(float *out_db, float *bands) {
     return true;
 }
 static uint16_t frame[UI_HEIGHT][UI_WIDTH];
+static uint32_t shown_frames = 0;
+uint32_t frames_shown() { return shown_frames; }
 static lv_indev_data_t finger;
 
 static void run(int ms) {
@@ -299,12 +301,14 @@ int main(int argc, char **argv) {
 
     lv_init();
     lv_tick_set_cb([]() -> uint32_t { return now_ms; });
-    static uint8_t buffer[UI_WIDTH * 40 * 2];
+    static uint8_t buffers[2][UI_WIDTH * UI_HEIGHT * 2];  // comme sur l'écran : deux images entières
     lv_display_t *display = lv_display_create(UI_WIDTH, UI_HEIGHT);
-    lv_display_set_buffers(display, buffer, nullptr, sizeof(buffer), LV_DISPLAY_RENDER_MODE_PARTIAL);
-    lv_display_set_flush_cb(display, [](lv_display_t *d, const lv_area_t *a, uint8_t *px) {
-        int w = lv_area_get_width(a);
-        for (int y = a->y1; y <= a->y2; y++, px += w * 2) memcpy(&frame[y][a->x1], px, w * 2);
+    lv_display_set_buffers(display, buffers[0], buffers[1], sizeof(buffers[0]), LV_DISPLAY_RENDER_MODE_DIRECT);
+    lv_display_set_flush_cb(display, [](lv_display_t *d, const lv_area_t *, uint8_t *px) {
+        if (lv_display_flush_is_last(d)) {
+            memcpy(frame, px, sizeof(frame));
+            shown_frames++;
+        }
         lv_display_flush_ready(d);
     });
     lv_indev_t *indev = lv_indev_create();

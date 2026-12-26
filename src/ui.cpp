@@ -11,6 +11,14 @@
 #include "govee.h"
 #include "outfits.h"
 
+// Boucles de dessin en mémoire interne : la flash et la PSRAM partagent le même chemin, déjà chargé par les images.
+#ifdef ESP_PLATFORM
+#include <esp_attr.h>
+#define FAST IRAM_ATTR
+#else
+#define FAST
+#endif
+
 LV_FONT_DECLARE(font_caption)
 LV_FONT_DECLARE(font_18)
 LV_FONT_DECLARE(font_32)
@@ -63,7 +71,11 @@ int ui_page() { return page; }
 static uint16_t pack(lv_color_t c) { return lv_color_to_u16(c); }
 static lv_color_t accent_at(float t) { return lv_color_mix(accent_b, accent_a, (uint8_t)(LV_CLAMP(0.0f, t, 1.0f) * 255)); }
 
-static uint16_t blend(uint16_t under, uint16_t over, float a) {
+// Les animations avancent selon le temps écoulé, pas le nombre d'images : même vitesse à 20 ou à 60 images/s.
+static float step33 = 1;  // durée de la dernière image, en pas de 33 ms
+static float ease(float per_step) { return 1 - powf(1 - per_step, step33); }
+
+static inline uint16_t blend(uint16_t under, uint16_t over, float a) {
     int t = (int)(a * 32);
     uint32_t u = (under | (uint32_t)under << 16) & 0x07E0F81F, o = (over | (uint32_t)over << 16) & 0x07E0F81F;
     uint32_t m = (u + ((o - u) * t >> 5)) & 0x07E0F81F;
@@ -129,7 +141,7 @@ static lv_result_t painter_info(lv_image_decoder_t *, lv_image_decoder_dsc_t *d,
 
 static lv_result_t painter_open(lv_image_decoder_t *, lv_image_decoder_dsc_t *) { return LV_RESULT_OK; }
 
-static lv_result_t painter_line(lv_image_decoder_t *, lv_image_decoder_dsc_t *d, const lv_area_t *full, lv_area_t *done) {
+static lv_result_t FAST painter_line(lv_image_decoder_t *, lv_image_decoder_dsc_t *d, const lv_area_t *full, lv_area_t *done) {
     static uint16_t line[W];
     static lv_draw_buf_t buffer;
     int y = done->y1 == LV_COORD_MIN ? full->y1 : done->y1 + 1;
@@ -139,10 +151,11 @@ static lv_result_t painter_line(lv_image_decoder_t *, lv_image_decoder_dsc_t *d,
     const Painted &image = *(const Painted *)d->src;
     int w = lv_area_get_width(full), page_y = image.y + y;
     const uint8_t *levels_row = halo[page_y / 2];
-    for (int i = 0; i < w; i++) {
-        int x = image.x + full->x1 + i, near = x < W / 2 ? x : W - 1 - x;
-        line[i] = halo_colors[levels_row[near / 2]][(page_y & 3) * 4 + (x & 3)];
-    }
+    const uint16_t *colors = halo_colors[0] + (page_y & 3) * 4;
+    int x = image.x + full->x1, end = x + w, middle = LV_CLAMP(x, W / 2, end);
+    uint16_t *out = line;
+    for (; x < middle; x++) *out++ = colors[levels_row[x >> 1] * 16 + (x & 3)];
+    for (; x < end; x++) *out++ = colors[levels_row[(W - 1 - x) >> 1] * 16 + (x & 3)];
     if (image.paint) image.paint(image, y, full->x1, full->x2, line);
     lv_draw_buf_init(&buffer, w, 1, LV_COLOR_FORMAT_RGB565, w * 2, line, sizeof(line));
     d->decoded = &buffer;
@@ -240,28 +253,38 @@ struct Ring {
     Painted image;  // en premier : paint_ring retrouve l'anneau à partir de l'image
     lv_obj_t *obj;
     float radius, width, start, sweep, value;  // pixels et degrés, value 0..1
+    float caps[3][2];                          // centres des bouts ronds : début, fin de piste, fin de valeur
 };
 
-static void paint_ring(const Painted &image, int y, int x1, int x2, uint16_t *out) {
+static void ring_cap(Ring &r, int cap, float t) {
+    float a = (r.start + t * r.sweep) * (float)M_PI / 180;
+    r.caps[cap][0] = r.radius * cosf(a);
+    r.caps[cap][1] = r.radius * sinf(a);
+}
+
+static void FAST paint_ring(const Painted &image, int y, int x1, int x2, uint16_t *out) {
     const Ring &r = *(const Ring *)&image;
-    float size = image.dsc.header.w, dy = y + 0.5f - size / 2;
-    float inner = r.radius - r.width / 2 - 1, outer = r.radius + r.width / 2 + 1;
+    float size = image.dsc.header.w, dy = y + 0.5f - size / 2, half = r.width / 2;
+    float inner = (r.radius - half - 1) * (r.radius - half - 1), outer = (r.radius + half + 1) * (r.radius + half + 1);
     uint16_t track = pack(SURFACE2), color = pack(accent_at(y / size));
-    auto cap = [&](float t, float dx) {  // bout rond à la fraction t
-        float a = (r.start + t * r.sweep) * (float)M_PI / 180, cx = dx - r.radius * cosf(a), cy = dy - r.radius * sinf(a);
-        return eye_edge(sqrtf(cx * cx + cy * cy) - r.width / 2);
+    const Circle line(r.radius), end(half);
+    auto cap = [&](int i, float dx) {
+        float cx = dx - r.caps[i][0], cy = dy - r.caps[i][1];
+        return eye_edge(end.edge(cx * cx + cy * cy));
     };
+    float start = r.start / 360, scale = 360 / r.sweep;
     for (int x = x1; x <= x2; x++) {
         float dx = x + 0.5f - size / 2, d2 = dx * dx + dy * dy;
-        if (d2 < inner * inner || d2 > outer * outer) continue;
-        float turn = atan2f(dy, dx) * 180 / (float)M_PI - r.start;
-        while (turn < 0) turn += 360;
-        float t = turn / r.sweep, body = eye_edge(fabsf(sqrtf(d2) - r.radius) - r.width / 2);
+        if (d2 < inner || d2 > outer) continue;
+        float turn = fast_turn(dy, dx) - start;
+        if (turn < 0) turn += 1;
+        if (turn >= 1) turn -= 1;
+        float t = turn * scale, body = eye_edge(fabsf(line.edge(d2)) - half);
         float under = t <= 1 ? body : LV_MAX(cap(0, dx), cap(1, dx));
         uint16_t *p = out + x - x1;
         if (under > 0) *p = blend(*p, track, under);
         if (r.value <= 0) continue;
-        float over = t <= r.value ? body : LV_MAX(cap(0, dx), cap(r.value, dx));
+        float over = t <= r.value ? body : LV_MAX(cap(0, dx), cap(2, dx));
         if (over > 0) *p = blend(*p, color, over);
     }
 }
@@ -274,6 +297,7 @@ static void ring_begin(Ring &r, lv_obj_t *parent, int cx, int cy, int size, int 
     r.radius = S(size) / 2.0f - r.width / 2 - 1;
     r.start = start;
     r.sweep = sweep;
+    for (int i = 0; i < 3; i++) ring_cap(r, i, i == 1);
     r.obj = lv_image_create(parent);
     lv_image_set_src(r.obj, &r.image);
     lv_obj_set_pos(r.obj, x, y);
@@ -283,6 +307,7 @@ static void ring_set(Ring &r, float value) {
     value = LV_CLAMP(0.0f, value, 1.0f);
     if (fabsf(value - r.value) < 0.002f) return;  // moins d'un pixel
     r.value = value;
+    ring_cap(r, 2, value);
     lv_obj_invalidate(r.obj);
 }
 
@@ -412,36 +437,52 @@ static void update_sound(uint32_t now) {
         for (int i = 0; i < AUDIO_BANDS; i++) raw[i] = simulated_level(i, now);
     }
     float bass = (raw[0] + raw[1] + raw[2] + raw[3]) / 4;
-    pulse = LV_MAX(pulse * 0.82f, LV_CLAMP(0.0f, (bass - bass_average) * 2.4f, 1.0f));
-    bass_average += (bass - bass_average) * 0.06f;
-    for (int i = 0; i < AUDIO_BANDS; i++) levels[i] += (raw[i] - levels[i]) * (raw[i] > levels[i] ? 0.6f : 0.2f);
+    pulse = LV_MAX(pulse * powf(0.82f, step33), LV_CLAMP(0.0f, (bass - bass_average) * 2.4f, 1.0f));
+    bass_average += (bass - bass_average) * ease(0.06f);
+    float rise = ease(0.6f), fall = ease(0.2f);
+    for (int i = 0; i < AUDIO_BANDS; i++) levels[i] += (raw[i] - levels[i]) * (raw[i] > levels[i] ? rise : fall);
 }
 
 // ---------- Spectre ----------
 
-static const int BAR_W = 12, BAR_STEP = 20, BAR_MAX = 208, BAR_BASE = 268;
-static lv_obj_t *bars[AUDIO_BANDS], *peaks[AUDIO_BANDS], *spectrum_note;
+// Une seule image pour les 20 barres : autant d'objets LVGL obligeaient à redessiner toute la page.
+static const int BAR_W = 12, BAR_STEP = 20, BAR_MAX = 208, SPECTRUM_X = 44, SPECTRUM_Y = 44, SPECTRUM_H = 224;
+static lv_obj_t *spectrum_obj, *spectrum_note;
+static Painted spectrum_image;
 static float peak_levels[AUDIO_BANDS];
+
+static void FAST paint_spectrum(const Painted &, int y, int x1, int x2, uint16_t *out) {
+    const float R = BAR_W / 2.0f, middle = y + 0.5f;
+    uint16_t dot = pack(INK);
+    auto span = [&](float cx, float half, uint16_t color) {
+        for (int x = LV_MAX(x1, (int)(cx - half - 1)); x <= LV_MIN(x2, (int)(cx + half + 1)); x++) {
+            float cover = LV_MIN(1.0f, half + 0.5f - fabsf(x + 0.5f - cx));
+            if (cover > 0) out[x - x1] = blend(out[x - x1], color, cover);
+        }
+    };
+    for (int i = 0; i < AUDIO_BANDS; i++) {
+        float cx = i * BAR_STEP + R, h = BAR_W + levels[i] * (BAR_MAX - BAR_W), top = SPECTRUM_H - h;
+        float bend = LV_MAX(top + R - middle, middle - (SPECTRUM_H - R));  // dans un bout rond si positif
+        if (middle > top) span(cx, bend > 0 ? sqrtf(LV_MAX(0.0f, R * R - bend * bend)) : R, pack(accent_at((middle - top) / h)));
+        float d = middle - (SPECTRUM_H - BAR_W - 9 - peak_levels[i] * (BAR_MAX - BAR_W));
+        if (fabsf(d) < 3) span(cx, sqrtf(9 - d * d), dot);
+    }
+}
 
 static void build_spectrum(lv_obj_t *p) {
     caption(p, 18, "SPECTRE");
-    for (int i = 0; i < AUDIO_BANDS; i++) {
-        int x = 44 + i * BAR_STEP;
-        bars[i] = accent_box(p, x, BAR_BASE - BAR_W, BAR_W, BAR_W, BAR_W / 2);
-        peaks[i] = box(p, x + 3, BAR_BASE - BAR_W - 12, 6, 6, INK, LV_RADIUS_CIRCLE);
-    }
+    painted_init(spectrum_image, SPECTRUM_X, SPECTRUM_Y, (AUDIO_BANDS - 1) * BAR_STEP + BAR_W, SPECTRUM_H);
+    spectrum_image.paint = paint_spectrum;
+    spectrum_obj = lv_image_create(p);
+    lv_image_set_src(spectrum_obj, &spectrum_image);
+    lv_obj_set_pos(spectrum_obj, SPECTRUM_X, SPECTRUM_Y);
     spectrum_note = label(p, 40, 282, 400, LV_TEXT_ALIGN_CENTER, &font_18, INK3, "");
 }
 
 static void update_spectrum() {
     set_text(spectrum_note, hearing ? "En direct du micro" : "Animation simulée, sans micro");
-    for (int i = 0; i < AUDIO_BANDS; i++) {
-        peak_levels[i] = LV_MAX(levels[i], peak_levels[i] - 0.012f);
-        int h = BAR_W + (int)(levels[i] * (BAR_MAX - BAR_W));
-        lv_obj_set_height(bars[i], S(BAR_BASE) - S(BAR_BASE - h));
-        lv_obj_set_y(bars[i], S(BAR_BASE - h));
-        lv_obj_set_y(peaks[i], S(BAR_BASE - BAR_W - 12 - (int)(peak_levels[i] * (BAR_MAX - BAR_W))));
-    }
+    for (int i = 0; i < AUDIO_BANDS; i++) peak_levels[i] = LV_MAX(levels[i], peak_levels[i] - 0.012f * step33);
+    lv_obj_invalidate(spectrum_obj);
 }
 
 // ---------- Décibels ----------
@@ -523,34 +564,104 @@ static int current_outfit() {
     return clock_known ? season_outfit(clock_time) : OUTFIT_NONE;
 }
 
-static void paint_outfit(int outfit, int y, int x1, int x2, uint16_t *out) {
-    uint16_t accent_color = pack(accent_at(y / (float)S(EYES_H)));
-    for (int x = x1; x <= x2; x++) {
-        bool hidden = false;  // les yeux assombris par un effet laisseraient voir les oreilles à travers
-        for (const Eye &e : eyes) hidden |= outfit == OUTFIT_EARS && box_distance(x - e.cx, y - e.cy, e.w / 2, e.h / 2, LV_MIN(e.r, LV_MIN(e.w, e.h) / 2)) < 0;
-        if (hidden) continue;
-        uint32_t color;
-        float cover = outfit_cover(outfit, (x - face_x) / SCALE, (y - face_y) / SCALE, SCALE, &color);
-        if (cover > 0) out[x - x1] = blend(out[x - x1], color == OUTFIT_ACCENT ? accent_color : pack(lv_color_hex(color)), cover);
+// La tenue ne change pas d'une image à l'autre : dessinée une fois, puis posée au bon endroit.
+static const int SPRITE_W = 440, SPRITE_H = 312, SPRITE_X = 220, SPRITE_Y = 170;  // centre du visage dans l'image
+static struct {
+    uint16_t *color;
+    uint8_t *cover;  // 0..32
+    int16_t first[SPRITE_H], last[SPRITE_H];
+    int left, right, top, bottom;  // autour du centre du visage
+    int outfit = -1, accent = -1;
+} sprite;
+
+static void build_sprite(int outfit) {
+    if (sprite.outfit == outfit && sprite.accent == setting(SET_ACCENT)) return;
+    if (!sprite.color) {
+        sprite.color = (uint16_t *)lv_malloc(SPRITE_W * SPRITE_H * 2);
+        sprite.cover = (uint8_t *)lv_malloc(SPRITE_W * SPRITE_H);
+        LV_ASSERT_MALLOC(sprite.color && sprite.cover);
+    }
+    sprite.outfit = outfit;
+    sprite.accent = setting(SET_ACCENT);
+    sprite.left = sprite.top = 1000;
+    sprite.right = sprite.bottom = -1000;
+    for (int y = 0; y < SPRITE_H; y++) {
+        uint16_t accent_color = pack(accent_at(y / (float)SPRITE_H));
+        sprite.first[y] = SPRITE_W;
+        sprite.last[y] = -1;
+        for (int x = 0; x < SPRITE_W; x++) {
+            uint32_t color = 0;
+            int cover = (int)(outfit_cover(outfit, x - SPRITE_X, y - SPRITE_Y, 1, &color) * 32);
+            sprite.cover[y * SPRITE_W + x] = cover;
+            if (!cover) continue;
+            sprite.color[y * SPRITE_W + x] = color == OUTFIT_ACCENT ? accent_color : pack(lv_color_hex(color));
+            sprite.first[y] = LV_MIN(sprite.first[y], x);
+            sprite.last[y] = x;
+        }
+        if (sprite.last[y] < 0) continue;
+        sprite.left = LV_MIN(sprite.left, sprite.first[y] - SPRITE_X);
+        sprite.right = LV_MAX(sprite.right, sprite.last[y] - SPRITE_X);
+        sprite.top = LV_MIN(sprite.top, y - SPRITE_Y);
+        sprite.bottom = y - SPRITE_Y;
     }
 }
 
-static void paint_eyes(const Painted &, int y, int x1, int x2, uint16_t *out) {
-    uint16_t glint_color = pack(INK);
-    int outfit = current_outfit();
-    if (outfit == OUTFIT_EARS) paint_outfit(outfit, y, x1, x2, out);  // derrière les yeux
-    for (const Eye &e : eyes) {
-        float dy = y - e.cy;
-        if (fabsf(dy) > e.h / 2 + 1) continue;
-        uint16_t color = pack(accent_at(dy / e.h + 0.5f));
-        for (int x = LV_MAX(x1, (int)(e.cx - e.w / 2 - 1)); x <= LV_MIN(x2, (int)(e.cx + e.w / 2 + 1)); x++) {
-            float glint, cover = eye_cover(e, x, y, &glint);
-            uint16_t *p = out + x - x1;
-            if (cover > 0) *p = blend(*p, color, cover);
-            if (glint > 0) *p = blend(*p, glint_color, glint);
-        }
+static void FAST paint_outfit(int y, int x1, int x2, uint16_t *out) {
+    int row = y - (int)lroundf(face_y) + SPRITE_Y, shift = SPRITE_X - (int)lroundf(face_x);
+    if (row < 0 || row >= SPRITE_H) return;
+    const uint16_t *color = sprite.color + row * SPRITE_W + shift;
+    const uint8_t *cover = sprite.cover + row * SPRITE_W + shift;
+    for (int x = LV_MAX(x1, sprite.first[row] - shift); x <= LV_MIN(x2, sprite.last[row] - shift); x++) {
+        if (!cover[x]) continue;
+        // Les yeux assombris par un effet laisseraient voir les oreilles à travers
+        bool hidden = false;
+        if (sprite.outfit == OUTFIT_EARS)
+            for (const Eye &e : eyes) hidden |= box_distance(x - e.cx, y - e.cy, e.w / 2, e.h / 2, LV_MIN(e.r, LV_MIN(e.w, e.h) / 2)) < 0;
+        if (!hidden) out[x - x1] = cover[x] == 32 ? color[x] : blend(out[x - x1], color[x], cover[x] / 32.0f);
     }
-    if (outfit != OUTFIT_NONE && outfit != OUTFIT_EARS) paint_outfit(outfit, y, x1, x2, out);
+}
+
+static EyePainter eye_painters[2] = {EyePainter(eyes[0]), EyePainter(eyes[1])};
+
+static void FAST paint_eyes(const Painted &, int y, int x1, int x2, uint16_t *out) {
+    uint16_t white_color = pack(INK);
+    if (sprite.outfit == OUTFIT_EARS) paint_outfit(y, x1, x2, out);  // derrière les yeux
+    for (const EyePainter &painter : eye_painters) {
+        const Eye &e = painter.e;
+        if (fabsf(y - e.cy) > e.h / 2 + 1) continue;
+        uint16_t color = pack(accent_at((y - e.cy) / e.h + 0.5f));
+        painter.row(y, x1, x2, [&](int x, float cover, float white) {
+            uint16_t *p = out + x - x1;
+            *p = cover >= 1 ? color : blend(*p, color, cover);
+            if (white > 0) *p = blend(*p, white_color, white);
+        });
+    }
+    if (sprite.outfit != OUTFIT_NONE && sprite.outfit != OUTFIT_EARS) paint_outfit(y, x1, x2, out);
+}
+
+// Ne redessine que la place occupée par le visage, avant et maintenant.
+static void refresh_face() {
+    static lv_area_t before = {0, 0, EYES_W - 1, EYES_H - 1};
+    lv_area_t now = {EYES_W, EYES_H, 0, 0};
+    for (int i = 0; i < 2; i++) {
+        const Eye &e = eyes[i];
+        eye_painters[i] = EyePainter(e);
+        now.x1 = LV_MIN(now.x1, (int)(e.cx - e.w / 2) - 2);
+        now.x2 = LV_MAX(now.x2, (int)(e.cx + e.w / 2) + 2);
+        now.y1 = LV_MIN(now.y1, (int)(e.cy - e.h / 2) - 2);
+        now.y2 = LV_MAX(now.y2, (int)(e.cy + e.h / 2) + 2);
+    }
+    if (sprite.outfit != OUTFIT_NONE) {
+        now.x1 = LV_MIN(now.x1, (int)face_x + sprite.left - 2);
+        now.x2 = LV_MAX(now.x2, (int)face_x + sprite.right + 2);
+        now.y1 = LV_MIN(now.y1, (int)face_y + sprite.top - 2);
+        now.y2 = LV_MAX(now.y2, (int)face_y + sprite.bottom + 2);
+    }
+    lv_area_t dirty = {LV_MIN(now.x1, before.x1), LV_MIN(now.y1, before.y1), LV_MAX(now.x2, before.x2), LV_MAX(now.y2, before.y2)}, place;
+    before = now;
+    lv_obj_get_coords(eyes_obj, &place);
+    lv_area_move(&dirty, place.x1, place.y1);
+    lv_obj_invalidate_area(eyes_obj, &dirty);
 }
 
 static void build_companion(lv_obj_t *p) {
@@ -590,8 +701,8 @@ static void update_companion(uint32_t now) {
         next_look = now + lv_rand(900, 3500);
     }
     bool still = mood == MOOD_HAPPY || mood == MOOD_SLEEPY || mood == MOOD_SURPRISED || mood == MOOD_GRUMPY;
-    look_x += ((still ? 0 : goal_x) - look_x) * 0.25f;
-    look_y += ((still ? 0 : goal_y) - look_y) * 0.25f;
+    look_x += ((still ? 0 : goal_x) - look_x) * ease(0.25f);
+    look_y += ((still ? 0 : goal_y) - look_y) * ease(0.25f);
 
     Face aim = FACES[mood];
     if (mood == MOOD_NEUTRAL && setting(SET_BOND)) {  // timide : paupières basses ; attaché : début de sourire
@@ -600,16 +711,16 @@ static void update_companion(uint32_t now) {
     }
     const float *to = &aim.width;
     float *from = &face.width;
-    for (unsigned i = 0; i < sizeof(Face) / sizeof(float); i++) from[i] += (to[i] - from[i]) * 0.28f;
+    for (unsigned i = 0; i < sizeof(Face) / sizeof(float); i++) from[i] += (to[i] - from[i]) * ease(0.28f);
 
     bool blinking = now > next_blink && mood != MOOD_HAPPY && mood != MOOD_SLEEPY;
     if (now > next_blink + 130) next_blink = now + lv_rand(1800, 5000);
-    openness += ((blinking ? 0.05f : 1.0f) - openness) * 0.55f;
+    openness += ((blinking ? 0.05f : 1.0f) - openness) * ease(0.55f);
 
     EyeEffect wished = mood == MOOD_DANCE && setting(SET_EYES) == EYES_PUPIL ? FX_RIPPLE : EFFECTS[mood];
-    if (wished != effect) effect_amount -= 0.2f;  // l'ancien effet s'efface avant le nouveau
+    if (wished != effect) effect_amount -= 0.2f * step33;  // l'ancien effet s'efface avant le nouveau
     if (effect_amount <= 0) effect = wished;
-    if (wished == effect) effect_amount = LV_MIN(1.0f, effect_amount + 0.2f);
+    if (wished == effect) effect_amount = LV_MIN(1.0f, effect_amount + 0.2f * step33);
 
     float energy = 0;
     for (float level : levels) energy += level / AUDIO_BANDS;
@@ -619,7 +730,8 @@ static void update_companion(uint32_t now) {
     float breath = mood == MOOD_SLEEPY ? 5 * sinf(beat * 0.25f) : 0;
     const EyeShape &shape = EYE_SHAPES[setting(SET_EYES)];
     static float drop;
-    drop += (OUTFIT_DROP[current_outfit()] - drop) * 0.25f;
+    build_sprite(current_outfit());
+    drop += (OUTFIT_DROP[current_outfit()] - drop) * ease(0.25f);
     face_x = (EYES_W / 2 + look_x * 0.6f + sway * 12) * SCALE;
     face_y = (EYES_H / 2 + drop + look_y * 0.6f + breath - 10 * bump) * SCALE;
     for (int i = 0; i < 2; i++) {
@@ -646,7 +758,7 @@ static void update_companion(uint32_t now) {
         }
         for (float *v : {&e.cx, &e.cy, &e.w, &e.h, &e.r, &e.pupil_x, &e.pupil_y, &e.pupil_r}) *v *= SCALE;
     }
-    lv_obj_invalidate(eyes_obj);
+    refresh_face();
 }
 
 // Le lien se garde d'un trajet à l'autre. shortcut: jusqu'à 5 minutes perdues si le contact est coupé entre deux
@@ -914,7 +1026,8 @@ static void build_settings(lv_obj_t *p) {
 
 // ---------- Système ----------
 
-enum { INFO_BOND, INFO_TEMP, INFO_UPTIME, INFO_VERSION, INFO_RAM, INFO_PSRAM, INFO_COUNT };
+enum { INFO_BOND, INFO_TEMP, INFO_UPTIME, INFO_VERSION, INFO_CPU, INFO_FPS, INFO_RAM, INFO_PSRAM, INFO_COUNT };
+static int slide_fps = 0, eyes_fps = 0;  // images par seconde du dernier glissement, et des yeux
 static lv_obj_t *info[INFO_COUNT], *phone_dot, *phone_label;
 
 static void on_forget(lv_event_t *) { media_forget(); }
@@ -926,12 +1039,12 @@ static void build_system(lv_obj_t *p) {
     phone_dot = box(chip, 16, 14, 10, 10, INK3, LV_RADIUS_CIRCLE);
     phone_label = label(chip, 34, 7, 166, LV_TEXT_ALIGN_LEFT, &font_18, INK2, "");
 
-    const char *names[INFO_COUNT] = {"Lien", "Puce", "Allumé", "Version", "RAM libre", "PSRAM libre"};
+    const char *names[INFO_COUNT] = {"Lien", "Puce", "Allumé", "Version", "Processeur", "Images/s", "RAM libre", "PSRAM libre"};
     for (int i = 0; i < INFO_COUNT; i++) {
-        int x = i < 3 ? 32 : 250, y = 98 + i % 3 * 38;
+        int x = i < 4 ? 32 : 250, y = 94 + i % 4 * 32;
         label(p, x, y, 130, LV_TEXT_ALIGN_LEFT, &font_18, INK3, names[i]);
         info[i] = label(p, x + 100, y, 94, LV_TEXT_ALIGN_RIGHT, &font_18, INK, "");
-        if (i % 3 < 2) box(p, x, y + 30, 194, 1, HAIRLINE, 0);
+        if (i % 4 < 3) box(p, x, y + 27, 194, 1, HAIRLINE, 0);
     }
     set_text(info[INFO_VERSION], FW_VERSION);
 
@@ -954,6 +1067,10 @@ static void update_system() {
     set_text(info[INFO_TEMP], text);
     snprintf(text, sizeof(text), "%u h %02u", (unsigned)(s.uptime_s / 3600), (unsigned)(s.uptime_s / 60 % 60));
     set_text(info[INFO_UPTIME], text);
+    snprintf(text, sizeof(text), "%u MHz", (unsigned)s.cpu_mhz);
+    set_text(info[INFO_CPU], text);
+    snprintf(text, sizeof(text), eyes_fps ? "%d / %d" : "%d", slide_fps, eyes_fps);
+    set_text(info[INFO_FPS], text);
     snprintf(text, sizeof(text), "%u Ko", (unsigned)(s.free_ram / 1024));
     set_text(info[INFO_RAM], text);
     snprintf(text, sizeof(text), "%.1f Mo", s.free_psram / 1048576.0f);
@@ -1041,6 +1158,26 @@ static void update_overlays(uint32_t now) {
 
 // ---------- Navigation ----------
 
+static const uint32_t SLIDE_MS = 260;
+static uint32_t measured_at, measured_frames;
+static bool sliding = false;
+
+static void start_measure(uint32_t now) {
+    measured_at = now;
+    measured_frames = frames_shown();
+}
+
+// Pendant un glissement, puis toutes les 2 secondes sur la page des yeux.
+static void measure_fps(uint32_t now) {
+    uint32_t elapsed = now - measured_at;
+    if (sliding ? elapsed < SLIDE_MS : elapsed < 2000) return;
+    int fps = (int)((frames_shown() - measured_frames) * 1000 / elapsed);
+    if (sliding) slide_fps = fps;
+    else if (page == COMPANION) eyes_fps = fps;
+    sliding = false;
+    start_measure(now);
+}
+
 static bool page_enabled(int p) {
     switch (p) {
         case SPECTRUM: return setting(SET_PAGE_SPECTRUM);
@@ -1072,12 +1209,18 @@ static void on_gesture(lv_event_t *) {
     do page = (page + (up ? 1 : PAGE_COUNT - 1)) % PAGE_COUNT;
     while (!page_enabled(page));
     lv_indev_wait_release(indev);  // le bouton sous le doigt ne doit pas se déclencher
-    lv_screen_load_anim(pages[page], up ? LV_SCR_LOAD_ANIM_MOVE_TOP : LV_SCR_LOAD_ANIM_MOVE_BOTTOM, 220, 0, false);
+    lv_screen_load_anim(pages[page], up ? LV_SCR_LOAD_ANIM_MOVE_TOP : LV_SCR_LOAD_ANIM_MOVE_BOTTOM, SLIDE_MS, 0, false);
+    start_measure(lv_tick_get());
+    sliding = true;
     show_dots();
 }
 
 static void tick_fast(lv_timer_t *) {
+    static uint32_t last = 0;
     uint32_t now = lv_tick_get();
+    step33 = LV_MIN(3.0f, (now - last) / 33.0f);  // après un blocage, pas de saut
+    last = now;
+    measure_fps(now);
     update_sound(now);
     if (page == SPECTRUM) update_spectrum();
     if (page == COMPANION) update_companion(now);
@@ -1107,6 +1250,8 @@ static void tick_slow(lv_timer_t *) {
 }
 
 static void ui_common_begin() {
+    // Lu à 60 Hz, un doigt lent avance trop peu entre deux lectures et LVGL ne reconnaît plus le glissement.
+    lv_timer_set_period(lv_indev_get_read_timer(lv_indev_get_next(nullptr)), 33);
     lv_style_init(&style_fill);
     lv_style_init(&style_accent_text);
     painter_begin();
@@ -1118,7 +1263,7 @@ static void ui_common_begin() {
 
 static lv_obj_t *new_page() {
     lv_obj_t *p = lv_obj_create(nullptr);
-    lv_obj_set_style_bg_color(p, GROUND, 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_TRANSP, 0);  // l'image couvre tout : inutile de peindre une couleur dessous
     lv_obj_set_style_bg_image_src(p, &backdrop, 0);
     lv_obj_set_style_pad_top(p, TOP, 0);
     lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
@@ -1146,7 +1291,7 @@ void ui_begin() {
     update_brightness();
     update_companion(0);
     lv_screen_load(pages[page]);
-    lv_timer_create(tick_fast, 33, nullptr);
+    lv_timer_create(tick_fast, LV_DEF_REFR_PERIOD, nullptr);
     lv_timer_ready(lv_timer_create(tick_slow, 150, nullptr));
 }
 

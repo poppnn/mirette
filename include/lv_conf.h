@@ -2,6 +2,8 @@
 #ifndef LV_CONF_H
 #define LV_CONF_H
 
+#define LV_DEF_REFR_PERIOD 16  // 60 images par seconde au plus
+
 // malloc du système : les gros blocs partent en PSRAM sur l'ESP32.
 #define LV_USE_STDLIB_MALLOC LV_STDLIB_CLIB
 #define LV_USE_STDLIB_STRING LV_STDLIB_CLIB

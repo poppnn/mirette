@@ -43,6 +43,25 @@ struct Eye {
 
 inline float eye_edge(float distance) { return distance < -0.5f ? 1 : distance > 0.5f ? 0 : 0.5f - distance; }
 
+// Distance au bord d'un cercle à partir des carrés : pas de racine, juste à une fraction de pixel près du bord.
+struct Circle {
+    float r2, inverse;
+    explicit Circle(float r = 1) : r2(r * r), inverse(0.5f / r) {}
+    float edge(float d2) const { return (d2 - r2) * inverse; }
+};
+
+// Angle en fractions de tour, 0..1, à 0,1 degré près.
+inline float fast_turn(float y, float x) {
+    float ax = fabsf(x), ay = fabsf(y), big = ax > ay ? ax : ay, small = ax > ay ? ay : ax;
+    if (big == 0) return 0;
+    float q = small / big, q2 = q * q;
+    float a = ((-0.0464964749f * q2 + 0.15931422f) * q2 - 0.327622764f) * q2 * q + q;  // atan, en radians
+    a *= 0.15915494f;
+    if (ay > ax) a = 0.25f - a;
+    if (x < 0) a = 0.5f - a;
+    return y < 0 ? 1 - a : a;
+}
+
 // Distance au bord d'un cœur haut d'environ 1, pointe en (0, 0), y vers le haut (formule d'Inigo Quilez).
 inline float heart_distance(float x, float y) {
     x = fabsf(x);
@@ -51,62 +70,109 @@ inline float heart_distance(float x, float y) {
     return sqrtf(fminf(a, b)) * (x > y ? 1 : -1);
 }
 
-// Luminosité de l'œil en ce point, 0..1 ; shine reçoit la part de blanc ajoutée.
-inline float eye_inside(const Eye &e, float dx, float dy, float *shine) {
-    const float DIM = 0.3f, TURN = 2 * (float)M_PI;
-    switch (e.effect) {
-        case FX_SHEEN: {  // reflet en biais qui passe toutes les 4 secondes
-            float at = (fmodf(e.time, 4) * 2 - 1) * e.w, d = fabsf(dx + dy * 0.45f - at) / (e.w * 0.13f);
-            *shine = d < 1 ? 0.55f * (1 - d) : 0;
-            return 1;
-        }
-        case FX_BARS: {
-            float place = fminf(EYE_BARS - 0.001f, fmaxf(0, (dx / e.w + 0.5f) * EYE_BARS)), width = e.w / EYE_BARS;
-            int i = (int)place;
-            float side = eye_edge((fabsf(place - i - 0.5f) - 0.38f) * width), top = eye_edge(e.h * (0.5f - e.bars[i]) - dy);
-            return DIM + (1 - DIM) * side * top;
-        }
-        case FX_RIPPLE: {  // ondes qui partent du centre
-            float d = sqrtf((dx - e.pupil_x) * (dx - e.pupil_x) + (dy - e.pupil_y) * (dy - e.pupil_y));
-            return 0.62f + 0.38f * cosf(TURN * (d / (e.w * 0.3f) - e.time * 1.6f));
-        }
-        case FX_HEART: {
-            float seen = e.h * (1 - e.cheek);  // hauteur visible au-dessus de la joue
-            float size = fminf(e.w * 0.5f, seen * 0.62f) * (1 + 0.1f * sinf(e.time * 9));
-            float y = 0.55f - (dy + e.cheek * e.h / 2) / size;
-            return 1 - 0.9f * eye_edge(heart_distance(dx / size, y) * size);
-        }
-        case FX_SPIRAL: {
-            float d = sqrtf(dx * dx + dy * dy);
-            return 0.62f + 0.38f * cosf(atan2f(dy, dx) + TURN * (d / (e.w * 0.28f) - e.time * 1.2f));
-        }
-        default: return 1;
+// Tables communes : racine carrée (en demi-pixels, tous les 8) et onde lumineuse sur 256 pas.
+struct EyeTables {
+    uint8_t root[2100];
+    float wave[256];
+    EyeTables() {
+        for (int i = 0; i < 2100; i++) root[i] = (uint8_t)fminf(255, sqrtf(i * 8 + 4) * 2);
+        for (int i = 0; i < 256; i++) wave[i] = 0.62f + 0.38f * cosf(i * 2 * (float)M_PI / 256);
     }
-}
+};
+static const EyeTables EYE_TABLES;
 
-// Part du pixel couverte par l'œil ; glint reçoit celle du reflet.
-inline float eye_cover(const Eye &e, float x, float y, float *glint) {
-    *glint = 0;
-    float dx = x - e.cx, dy = y - e.cy;
-    float r = fminf(e.r, fminf(e.w, e.h) / 2);
-    float qx = fabsf(dx) - (e.w / 2 - r), qy = fabsf(dy) - (e.h / 2 - r);
-    if (qx > r + 1 || qy > r + 1) return 0;
-    float mx = fmaxf(qx, 0), my = fmaxf(qy, 0);
-    float cover = eye_edge((mx > 0 && my > 0 ? sqrtf(mx * mx + my * my) : fmaxf(qx, qy)) - r);
-    if (cover <= 0) return 0;
-    if (e.lid > 0.01f || e.tilt > 0.01f) cover *= eye_edge(-e.h / 2 + e.lid * e.h - e.side * e.tilt * dx - dy);
-    if (e.cheek > 0.01f) {
-        float R = e.w * 0.8f, cy = e.h / 2 + R - e.cheek * e.h;
-        cover *= eye_edge(R - sqrtf(dx * dx + (dy - cy) * (dy - cy)));
+// Tout ce qui ne dépend pas du pixel est calculé une fois par image, puis une fois par ligne.
+struct EyePainter {
+    Eye e;
+    float r, inner_w, inner_h;
+    Circle corner, cheek, pupil, glint;
+    float cheek_y, sheen_at, sheen_scale, bar_scale, bar_width, wave_scale, wave_time;
+    float heart_size, heart_y;
+
+    explicit EyePainter(const Eye &eye) : e(eye) {
+        r = fminf(e.r, fminf(e.w, e.h) / 2);
+        inner_w = e.w / 2 - r;
+        inner_h = e.h / 2 - r;
+        corner = Circle(r);
+        float cheek_r = e.w * 0.8f;
+        cheek = Circle(cheek_r);
+        cheek_y = e.h / 2 + cheek_r - e.cheek * e.h;
+        pupil = Circle(fmaxf(e.pupil_r, 1));
+        glint = Circle(fmaxf(e.pupil_r * 0.3f, 1));
+        sheen_at = (fmodf(e.time, 4) * 2 - 1) * e.w;  // reflet en biais qui passe toutes les 4 secondes
+        sheen_scale = 1 / (e.w * 0.13f);
+        bar_scale = EYE_BARS / e.w;
+        bar_width = e.w / EYE_BARS;
+        bool ripple = e.effect == FX_RIPPLE;
+        wave_scale = 128 / (e.w * (ripple ? 0.3f : 0.28f));  // 256 pas par onde, distances en demi-pixels
+        wave_time = fmodf(e.time * (ripple ? 1.6f : 1.2f), 1) * 256;
+        float seen = e.h * (1 - e.cheek);  // hauteur visible au-dessus de la joue
+        heart_size = fminf(e.w * 0.5f, seen * 0.62f) * (1 + 0.1f * sinf(e.time * 9));
+        heart_y = e.cheek * e.h / 2;
     }
-    if (e.pupil_r > 0) {
-        float px = dx - e.pupil_x, py = dy - e.pupil_y;
-        float gx = px + e.pupil_r * 0.35f, gy = py + e.pupil_r * 0.38f;
-        *glint = cover * eye_edge(sqrtf(gx * gx + gy * gy) - e.pupil_r * 0.3f);
-        cover *= 1 - eye_edge(sqrtf(px * px + py * py) - e.pupil_r);
+
+    // Luminosité de l'œil en ce point, 0..1 ; shine reçoit la part de blanc ajoutée.
+    inline float inside(float dx, float dy, float *shine) const {
+        const float DIM = 0.3f;
+        switch (e.effect) {
+            case FX_SHEEN: {
+                float d = fabsf(dx + dy * 0.45f - sheen_at) * sheen_scale;
+                if (d < 1) *shine = 0.55f * (1 - d);
+                return 1;
+            }
+            case FX_BARS: {
+                float place = dx * bar_scale + EYE_BARS / 2.0f;
+                int i = place <= 0 ? 0 : place >= EYE_BARS ? EYE_BARS - 1 : (int)place;
+                float side = eye_edge((fabsf(place - i - 0.5f) - 0.38f) * bar_width);
+                return DIM + (1 - DIM) * side * eye_edge(e.h * (0.5f - e.bars[i]) - dy);
+            }
+            case FX_RIPPLE: {  // ondes qui partent du centre
+                float px = dx - e.pupil_x, py = dy - e.pupil_y;
+                int i = (int)(px * px + py * py) >> 3;
+                return EYE_TABLES.wave[(int)(EYE_TABLES.root[i < 2099 ? i : 2099] * wave_scale - wave_time + 256) & 255];
+            }
+            case FX_HEART: {
+                float x = dx / heart_size, y = 0.55f - (dy + heart_y) / heart_size;
+                if (fabsf(x) > 0.7f || y < -0.1f || y > 1.2f) return 1;
+                return 1 - 0.9f * eye_edge(heart_distance(x, y) * heart_size);
+            }
+            case FX_SPIRAL: {
+                int i = (int)(dx * dx + dy * dy) >> 3;
+                return EYE_TABLES.wave[(int)(EYE_TABLES.root[i < 2099 ? i : 2099] * wave_scale + fast_turn(dy, dx) * 256 - wave_time + 256) & 255];
+            }
+            default: return 1;
+        }
     }
-    if (e.effect == FX_NONE || cover <= 0) return cover;
-    float shine = 0, light = eye_inside(e, dx, dy, &shine);
-    *glint = fmaxf(*glint, cover * shine * e.amount);
-    return cover * (1 - (1 - light) * e.amount);
-}
+
+    // Appelle put(x, part de couleur, part de blanc) pour les pixels de la ligne y entre x1 et x2.
+    template <class Put> inline void row(int y, int x1, int x2, Put &&put) const {
+        float dy = y - e.cy, iy = fabsf(dy) - inner_h;
+        if (iy > r + 1) return;
+        int from = (int)floorf(e.cx - e.w / 2 - 1), to = (int)ceilf(e.cx + e.w / 2 + 1);
+        if (from < x1) from = x1;
+        if (to > x2) to = x2;
+        bool lids = e.lid > 0.01f || e.tilt > 0.01f, cheeks = e.cheek > 0.01f, has_pupil = e.pupil_r > 0, fx = e.effect != FX_NONE;
+        float lid_base = -e.h / 2 + e.lid * e.h - dy, lid_slope = -e.side * e.tilt, cheek_dy2 = (dy - cheek_y) * (dy - cheek_y);
+        float py = dy - e.pupil_y, gy = py + e.pupil_r * 0.38f;
+        for (int x = from; x <= to; x++) {
+            float dx = x - e.cx, ix = fabsf(dx) - inner_w;
+            float cover = eye_edge(ix > 0 && iy > 0 ? corner.edge(ix * ix + iy * iy) : (ix > iy ? ix : iy) - r);
+            if (cover <= 0) continue;
+            if (lids) cover *= eye_edge(lid_base + lid_slope * dx);
+            if (cheeks) cover *= eye_edge(-cheek.edge(dx * dx + cheek_dy2));
+            if (cover <= 0) continue;
+            float white = 0;
+            if (has_pupil) {
+                float px = dx - e.pupil_x, gx = px + e.pupil_r * 0.35f;
+                white = cover * eye_edge(glint.edge(gx * gx + gy * gy));
+                cover *= 1 - eye_edge(pupil.edge(px * px + py * py));
+            }
+            if (fx && cover > 0) {
+                float shine = 0, light = inside(dx, dy, &shine);
+                if (shine > 0) white = fmaxf(white, cover * shine * e.amount);
+                cover *= 1 - (1 - light) * e.amount;
+            }
+            put(x, cover, white);
+        }
+    }
+};
