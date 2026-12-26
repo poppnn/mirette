@@ -90,6 +90,14 @@ static uint32_t shown_frames = 0;
 uint32_t frames_shown() { return shown_frames; }
 static lv_indev_data_t finger;
 
+// Le fond ne bouge pas quand on change de page : ces colonnes, sans contenu, restent identiques à chaque image.
+static uint16_t still[UI_HEIGHT][UI_WIDTH];
+static int still_column = -1;
+static void check_still() {
+    if (still_column < 0) return;
+    for (int y = 0; y < UI_HEIGHT; y++) assert(frame[y][2] == still[y][2] && frame[y][still_column] == still[y][still_column]);
+}
+
 static void run(int ms) {
     for (int i = 0; i < ms; i += 5) {
         now_ms += 5;
@@ -329,6 +337,7 @@ int main(int argc, char **argv) {
         if (lv_display_flush_is_last(d)) {
             memcpy(frame, px, sizeof(frame));
             shown_frames++;
+            check_still();
         }
         lv_display_flush_ready(d);
     });
@@ -410,15 +419,18 @@ int main(int argc, char **argv) {
     // Glisser depuis un bouton ou un curseur change de page sans rien déclencher.
     last_command = -1;
     float volume = media.volume;
-    auto next = [] {
+    auto next = [](int column = -1) {
         int before = ui_page();
+        memcpy(still, frame, sizeof(still));
+        still_column = column;
         drag(240, 280, 240, 100);
+        still_column = -1;
         assert(ui_page() == before + 1 || (before == 3 && ui_page() == 5));
         run(1200);
     };
     next();
     capture("2_spectre");
-    next();
+    next(59);  // entre deux barres du spectre
     capture("3_decibels");
     mic_wanted = true;
     db = 72;
@@ -427,7 +439,7 @@ int main(int argc, char **argv) {
     db = NAN;
     mic_wanted = false;
 
-    next();
+    next(21);  // au bord de l'image des yeux
     capture("4_compagnon_danse");
     for (int i = 0; i < 5; i++) {  // des caresses espacées ne le font pas bouder, même en musique
         tap(240, 160);

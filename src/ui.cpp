@@ -112,11 +112,12 @@ static void color_halo() {
 // Image calculée ligne par ligne au moment où LVGL la dessine, sans la garder en mémoire.
 struct Painted {
     lv_image_dsc_t dsc;
-    int x, y;  // position dans la page, pour le halo dessous
+    int x, y;            // position dans la page, pour le halo dessous
+    lv_obj_t *page;      // le halo reste immobile quand elle glisse ; nullptr : tout l'écran
     void (*paint)(const Painted &image, int y, int x1, int x2, uint16_t *out);  // par-dessus le halo
 };
 
-static void painted_init(Painted &image, int x, int y, int w, int h) {
+static void painted_init(Painted &image, lv_obj_t *page, int x, int y, int w, int h) {
     image.dsc.header.magic = LV_IMAGE_HEADER_MAGIC;
     image.dsc.header.cf = LV_COLOR_FORMAT_RGB565;
     image.dsc.header.w = w;
@@ -125,6 +126,7 @@ static void painted_init(Painted &image, int x, int y, int w, int h) {
     image.dsc.data = (const uint8_t *)&image;  // se désigne elle-même : c'est ainsi qu'on la reconnaît
     image.x = x;
     image.y = y;
+    image.page = page;
 }
 
 static lv_result_t painter_info(lv_image_decoder_t *, lv_image_decoder_dsc_t *d, lv_image_header_t *header) {
@@ -145,9 +147,11 @@ static lv_result_t FAST painter_line(lv_image_decoder_t *, lv_image_decoder_dsc_
     *done = {full->x1, y, full->x2, y};
 
     const Painted &image = *(const Painted *)d->src;
-    int w = lv_area_get_width(full), page_y = image.y + y;
-    const uint8_t *levels_row = halo[page_y / 2];
-    const uint16_t *colors = halo_colors[0] + (page_y & 3) * 4;
+    lv_area_t page = {};
+    if (image.page) lv_obj_get_coords(image.page, &page);
+    int w = lv_area_get_width(full), screen_y = LV_CLAMP(0, page.y1 + image.y + y, H - 1);
+    const uint8_t *levels_row = halo[screen_y / 2];
+    const uint16_t *colors = halo_colors[0] + (screen_y & 3) * 4;
     int x = image.x + full->x1, end = x + w, middle = LV_CLAMP(x, W / 2, end);
     uint16_t *out = line;
     for (; x < middle; x++) *out++ = colors[levels_row[x >> 1] * 16 + (x & 3)];
@@ -287,7 +291,7 @@ static void FAST paint_ring(const Painted &image, int y, int x1, int x2, uint16_
 
 static void ring_begin(Ring &r, lv_obj_t *parent, int cx, int cy, int size, int width, float start, float sweep) {
     int x = cx - size / 2, y = cy - size / 2;
-    painted_init(r.image, x, y, size, size);
+    painted_init(r.image, parent, x, y, size, size);
     r.image.paint = paint_ring;
     r.width = width;
     r.radius = size / 2.0f - r.width / 2 - 1;
@@ -467,7 +471,7 @@ static void FAST paint_spectrum(const Painted &, int y, int x1, int x2, uint16_t
 
 static void build_spectrum(lv_obj_t *p) {
     caption(p, 18, "SPECTRE");
-    painted_init(spectrum_image, SPECTRUM_X, SPECTRUM_Y, (AUDIO_BANDS - 1) * BAR_STEP + BAR_W, SPECTRUM_H);
+    painted_init(spectrum_image, p, SPECTRUM_X, SPECTRUM_Y, (AUDIO_BANDS - 1) * BAR_STEP + BAR_W, SPECTRUM_H);
     spectrum_image.paint = paint_spectrum;
     spectrum_obj = lv_image_create(p);
     lv_image_set_src(spectrum_obj, &spectrum_image);
@@ -561,30 +565,36 @@ static int current_outfit() {
 }
 
 // La tenue ne change pas d'une image à l'autre : dessinée une fois, puis posée au bon endroit.
+// Quelques lignes à la fois : en entier, elle fige l'écran jusqu'à une demi-seconde.
 static const int SPRITE_W = 440, SPRITE_H = 312, SPRITE_X = 220, SPRITE_Y = 170;  // centre du visage dans l'image
 static struct {
     uint16_t *color;
     uint8_t *cover;  // 0..32
     int16_t first[SPRITE_H], last[SPRITE_H];
     int left, right, top, bottom;  // autour du centre du visage
-    int outfit = -1, accent = -1;
+    int outfit = OUTFIT_NONE, accent = -1, next = 0;  // next : prochaine ligne à dessiner
 } sprite;
 
-static void build_sprite(int outfit) {
-    if (sprite.outfit == outfit && sprite.accent == setting(SET_ACCENT)) return;
+static void build_sprite() {
+    int outfit = current_outfit();
+    if (sprite.outfit != outfit || sprite.accent != setting(SET_ACCENT)) {
+        sprite.outfit = outfit;
+        sprite.accent = setting(SET_ACCENT);
+        sprite.next = 0;
+        sprite.left = sprite.top = 1000;
+        sprite.right = sprite.bottom = -1000;
+        for (int16_t &x : sprite.last) x = -1;
+    }
+    if (outfit == OUTFIT_NONE) return;
     if (!sprite.color) {
         sprite.color = (uint16_t *)lv_malloc(SPRITE_W * SPRITE_H * 2);
         sprite.cover = (uint8_t *)lv_malloc(SPRITE_W * SPRITE_H);
         LV_ASSERT_MALLOC(sprite.color && sprite.cover);
     }
-    sprite.outfit = outfit;
-    sprite.accent = setting(SET_ACCENT);
-    sprite.left = sprite.top = 1000;
-    sprite.right = sprite.bottom = -1000;
-    for (int y = 0; y < SPRITE_H; y++) {
+    for (int end = LV_MIN(SPRITE_H, sprite.next + 6); sprite.next < end; sprite.next++) {
+        int y = sprite.next;
         uint16_t accent_color = pack(accent_at(y / (float)SPRITE_H));
         sprite.first[y] = SPRITE_W;
-        sprite.last[y] = -1;
         for (int x = 0; x < SPRITE_W; x++) {
             uint32_t color = 0;
             int cover = (int)(outfit_cover(outfit, x - SPRITE_X, y - SPRITE_Y, &color) * 32);
@@ -661,7 +671,7 @@ static void refresh_face() {
 }
 
 static void build_companion(lv_obj_t *p) {
-    painted_init(eyes_image, EYES_X, EYES_Y, EYES_W, EYES_H);
+    painted_init(eyes_image, p, EYES_X, EYES_Y, EYES_W, EYES_H);
     eyes_image.paint = paint_eyes;
     eyes_obj = lv_image_create(p);
     lv_image_set_src(eyes_obj, &eyes_image);
@@ -726,7 +736,6 @@ static void update_companion(uint32_t now) {
     float breath = mood == MOOD_SLEEPY ? 5 * sinf(beat * 0.25f) : 0;
     const EyeShape &shape = EYE_SHAPES[setting(SET_EYES)];
     static float drop;
-    build_sprite(current_outfit());
     drop += (OUTFIT_DROP[current_outfit()] - drop) * ease(0.25f);
     face_x = EYES_W / 2 + look_x * 0.6f + sway * 12;
     face_y = EYES_H / 2 + drop + look_y * 0.6f + breath - 10 * bump;
@@ -1240,6 +1249,7 @@ static void tick_fast(lv_timer_t *) {
     last = now;
     measure_fps(now);
     update_sound(now);
+    if (!sliding) build_sprite();
     if (page == SPECTRUM) update_spectrum();
     if (page == COMPANION) update_companion(now);
 }
@@ -1273,15 +1283,15 @@ static void ui_common_begin() {
     lv_style_init(&style_fill);
     lv_style_init(&style_accent_text);
     painter_begin();
-    painted_init(backdrop, 0, 0, W, H);
+    painted_init(backdrop, nullptr, 0, 0, W, H);
     build_halo();
     apply_accent();
+    lv_obj_set_style_bg_image_src(lv_layer_bottom(), &backdrop, 0);  // sous les pages : elles glissent, pas lui
 }
 
 static lv_obj_t *new_page() {
     lv_obj_t *p = lv_obj_create(nullptr);
-    lv_obj_set_style_bg_opa(p, LV_OPA_TRANSP, 0);  // l'image couvre tout : inutile de peindre une couleur dessous
-    lv_obj_set_style_bg_image_src(p, &backdrop, 0);
+    lv_obj_set_style_bg_opa(p, LV_OPA_TRANSP, 0);  // laisse voir le halo
     lv_obj_remove_flag(p, LV_OBJ_FLAG_SCROLLABLE);
     return p;
 }
