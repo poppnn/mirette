@@ -78,7 +78,7 @@ const char *board_begin() {
     frame_ready = xSemaphoreCreateBinary();
     sender_idle = xSemaphoreCreateBinary();
     xSemaphoreGive(sender_idle);
-    xTaskCreatePinnedToCore(send_task, "ecran", 4096, nullptr, 3, nullptr, 0);
+    xTaskCreatePinnedToCore(send_task, "ecran", 4096, nullptr, 5, nullptr, 0);  // passe avant le dessin (3)
     return nullptr;
 }
 

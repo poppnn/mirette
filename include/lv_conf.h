@@ -9,6 +9,13 @@
 #define LV_USE_STDLIB_STRING LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
 
+// Sur l'écran, les deux cœurs dessinent en même temps.
+#ifdef ESP_PLATFORM
+#define LV_USE_OS LV_OS_FREERTOS
+#define LV_DRAW_SW_DRAW_UNIT_CNT 2
+#define LV_DRAW_THREAD_STACK_SIZE (4 * 1024)  // 1,6 Ko utilisés, mesuré sur toutes les pages
+#endif
+
 #define LV_BUILD_EXAMPLES 0
 #define LV_USE_QRCODE 1
 #define LV_GRADIENT_MAX_STOPS 7  // arc-en-ciel du curseur de teinte

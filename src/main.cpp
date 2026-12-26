@@ -33,6 +33,15 @@ static void halt(const char *message) {
     for (;; delay(1000)) Serial.println(message);
 }
 
+// LVGL ne choisit pas le cœur de ses deux tâches de dessin, et le premier calcul à virgule les fixerait au hasard,
+// peut-être sur le même. platformio.ini fait passer chaque création de tâche par ici : une par cœur.
+extern "C" BaseType_t __real_xTaskCreatePinnedToCore(TaskFunction_t, const char *, uint32_t, void *, UBaseType_t, TaskHandle_t *, BaseType_t);
+extern "C" BaseType_t __wrap_xTaskCreatePinnedToCore(TaskFunction_t run, const char *name, uint32_t stack, void *arg, UBaseType_t priority, TaskHandle_t *task, BaseType_t core) {
+    static int drawers = 0;
+    if (strcmp(name, "swdraw") == 0) core = drawers++ & 1;
+    return __real_xTaskCreatePinnedToCore(run, name, stack, arg, priority, task, core);
+}
+
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);  // LVGL dessine dans loop(), 8 Ko est trop juste
 
 void setup() {

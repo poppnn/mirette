@@ -137,11 +137,22 @@ static lv_result_t painter_info(lv_image_decoder_t *, lv_image_decoder_dsc_t *d,
     return LV_RESULT_OK;
 }
 
-static lv_result_t painter_open(lv_image_decoder_t *, lv_image_decoder_dsc_t *) { return LV_RESULT_OK; }
+// Les deux cœurs dessinent en même temps, parfois la même image : chacun a sa ligne.
+struct PaintedLine {
+    lv_draw_buf_t buffer;
+    uint16_t pixels[W];
+};
+
+static lv_result_t painter_open(lv_image_decoder_t *, lv_image_decoder_dsc_t *d) {
+    d->user_data = lv_malloc(sizeof(PaintedLine));
+    return d->user_data ? LV_RESULT_OK : LV_RESULT_INVALID;
+}
+
+static void painter_close(lv_image_decoder_t *, lv_image_decoder_dsc_t *d) { lv_free(d->user_data); }
 
 static lv_result_t FAST painter_line(lv_image_decoder_t *, lv_image_decoder_dsc_t *d, const lv_area_t *full, lv_area_t *done) {
-    static uint16_t line[W];
-    static lv_draw_buf_t buffer;
+    PaintedLine &own = *(PaintedLine *)d->user_data;
+    uint16_t *line = own.pixels;
     int y = done->y1 == LV_COORD_MIN ? full->y1 : done->y1 + 1;
     if (y > full->y2) return LV_RESULT_INVALID;
     *done = {full->x1, y, full->x2, y};
@@ -157,8 +168,8 @@ static lv_result_t FAST painter_line(lv_image_decoder_t *, lv_image_decoder_dsc_
     for (; x < middle; x++) *out++ = colors[levels_row[x >> 1] * 16 + (x & 3)];
     for (; x < end; x++) *out++ = colors[levels_row[(W - 1 - x) >> 1] * 16 + (x & 3)];
     if (image.paint) image.paint(image, y, full->x1, full->x2, line);
-    lv_draw_buf_init(&buffer, w, 1, LV_COLOR_FORMAT_RGB565, w * 2, line, sizeof(line));
-    d->decoded = &buffer;
+    lv_draw_buf_init(&own.buffer, w, 1, LV_COLOR_FORMAT_RGB565, w * 2, line, sizeof(own.pixels));
+    d->decoded = &own.buffer;
     return LV_RESULT_OK;
 }
 
@@ -166,6 +177,7 @@ static void painter_begin() {
     lv_image_decoder_t *painter = lv_image_decoder_create();
     lv_image_decoder_set_info_cb(painter, painter_info);
     lv_image_decoder_set_open_cb(painter, painter_open);
+    lv_image_decoder_set_close_cb(painter, painter_close);
     lv_image_decoder_set_get_area_cb(painter, painter_line);
 }
 
@@ -1283,6 +1295,8 @@ static void ui_common_begin() {
     lv_style_init(&style_fill);
     lv_style_init(&style_accent_text);
     painter_begin();
+    // Bandes partagées entre les deux cœurs. Mesuré : avec 2, un seul dessine les yeux ; avec 8, le découpage coûte trop.
+    lv_display_set_tile_cnt(lv_display_get_default(), 4);
     painted_init(backdrop, nullptr, 0, 0, W, H);
     build_halo();
     apply_accent();
